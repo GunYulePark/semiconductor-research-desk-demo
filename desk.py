@@ -28,6 +28,7 @@ def lookup(q,day):
             return row
 
 release = NS(lookup=lookup)
+quarter_costs = NS(history=lambda day: visible(data["quarters"],day))
 db=None
 
 def search(db,q,day):
@@ -469,6 +470,133 @@ def select(q, answers, primary, items, confirmed):
 
 interview = NS(history=history,select=select)
 
+def quarter_reference(row, field):
+    """One-based DART coordinates. Source period describes the original table."""
+    q = row['q']
+    end = q[:4] + '.' + ('03.31', '06.30', '09.30', '12.31')[int(q[-1]) - 1]
+    cell = row['cells'][field]
+    if type(cell['section']) is not int or not 0 <= cell['section'] < len(row['sections']):
+        raise ValueError('원문 섹션 불일치')
+    source = row['sections'][cell['section']]
+    key = field.removesuffix('_ytd')
+    names = {'sales': ('매출액', '영업수익'), 'profit': ('영업이익', '영업이익(손실)'), 'sga': ('판매비와관리비',), 'cost': ('매출원가',), 'inventory': ('재고자산',)}
+    span = '기말' if key == 'inventory' else '누적' if field.endswith('_ytd') else '3개월'
+    receipt = row['receipt']
+    if row['scope'] != '연결' or row['unit'] != '백만원' or row['reconciliation'] != 0 or (not re.fullmatch('[0-9]{14}', receipt)) or (receipt[:8] != row['published'].replace('-', '')) or (row['main'] != 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=' + receipt) or (not source['url'].startswith('https://dart.fss.or.kr/report/viewer.do?rcpNo=' + receipt + '&dcmNo=')) or (not re.fullmatch('[0-9a-f]{64}', source['sha256'])) or ('연결' not in source['section']) or (not source['collected']) or any((type(cell[k]) is not int or cell[k] < 1 for k in ('table', 'row', 'col'))) or (cell['label'].partition(' ')[0] not in names[key]) or (cell['span'] != span) or (end not in cell['period']) or (key != 'inventory' and q[:4] + '.01.01' not in cell['period']):
+        raise ValueError('분기 원문 연결 검수 필요')
+    value = cell['value']
+    if type(value) is not int or cell['raw'] != (f'({-value:,})' if value < 0 else f'{value:,}'):
+        raise ValueError('원문 금액 불일치')
+    return dict(q=q, receipt=receipt, published=row['published'], main=row['main'], section=dict(source), cell=dict(cell))
+
+def quarter_evidence(rows, day, quarter, metric, period):
+    """Missing public data yields no claim. Inconsistent evidence raises ValueError."""
+    fields = {'매출': 'sales', '영업이익': 'profit', '매출원가': 'cost', '판관비': 'sga', '재고': 'inventory'}
+    key = fields.get(metric)
+    if not key or not re.fullmatch('20[0-9]{2}Q[1-4]', quarter) or period not in (('기말',) if key == 'inventory' else ('3개월', '누적')):
+        return None
+    visible = {}
+    for row in rows:
+        if date.fromisoformat(row['published']) <= day:
+            if row['q'] in visible:
+                raise ValueError('분기 판본 중복')
+            visible[row['q']] = row
+    current = visible.get(quarter)
+    if not current:
+        return None
+    n = int(quarter[-1])
+    derived = n == 4 and period == '3개월'
+    field = key + '_ytd' if derived or period == '누적' else key
+    refs = [quarter_reference(current, field)]
+    value = refs[0]['cell']['value']
+    gap_check = None
+    if period == '3개월' and (derived or current[key + '_gap']):
+        prior = visible.get(quarter[:5] + str(n - 1))
+        if not prior:
+            return None
+        if prior['published'] >= current['published'] or (derived and current['prior_receipt'] != prior['receipt']):
+            raise ValueError('차감 대상 공시 불일치')
+        before = quarter_reference(prior, key + '_ytd')
+        total = quarter_reference(current, key + '_ytd')
+        difference = total['cell']['value'] - before['cell']['value']
+        if derived:
+            refs.append(before)
+            value = difference
+        else:
+            gap_check = dict(value=difference, gap=value - difference, sources=[total, before])
+        if value - difference != current[key + '_gap']:
+            raise ValueError('누적 차감 검수 필요')
+    if period != '누적' and current[key] != value:
+        raise ValueError('분기 금액 불일치')
+    return dict(issuer='SK하이닉스', scope='연결', unit='백만원', metric=metric, q=quarter, period=period, value=value, method='annual_less_q3_ytd' if derived else 'reported', published=current['published'], sources=refs, gap_check=gap_check)
+
+def quarter_request(q, text, day):
+    """Restrict the extra index to one explicit consolidated actuals request."""
+    metric = q['metric']
+    if metric not in ('매출', '매출원가', '판관비', '영업이익', '재고') or q['scope'] != '연결' or any((q.get(k) for k in ('unsupported', 'conflict', 'ambiguous', 'forecast_only', 'product', 'product_detail', 'inventory_unmatched'))) or (q['owner'] == '고객사') or (q['unit'] == '수량'):
+        return None
+    s = re.sub('(?<!\\d)000660(?!\\d)', ' ', text.lower())
+    s = re.sub('\\s+', '', s)
+    match = re.search('(?:(?:fy)?((?:20)?\\d\\d)년?|올해|금년|작년|지난해)?(?:q([1-4])|([1-4])분기|([1-4])q((?:20)?\\d\\d)?)|(?:이번|직전|지난)분기', s)
+    if not match:
+        return None
+    prefix, a, b, c, suffix = match.groups()
+    if prefix and suffix:
+        return None
+    year = day.year
+    if a or b or c:
+        n = int(a or b or c)
+        if prefix or suffix:
+            year = 2000 + int((prefix or suffix)[-2:])
+        elif match[0].startswith(('작년', '지난해')):
+            year -= 1
+    else:
+        n = (day.month - 1) // 3 + 1 - int(not match[0].startswith('이번'))
+        if n == 0:
+            year, n = (year - 1, 4)
+    quarter = f'{year}Q{n}'
+    end = f'{year}-' + ('03-31', '06-30', '09-30', '12-31')[n - 1]
+    if q['end'] != end or quarter in ('2024Q2', '2024Q3'):
+        return None
+    tail = s[match.end():]
+    if metric == '재고' and match[0].endswith('분기') and tail.startswith('말'):
+        tail = tail[1:]
+    rest = s[:match.start()] + ' ' + tail
+    rest = re.sub('sk하이닉스|하이닉스|skhynix|연결|전사|실제|확정|실적|발표액|공시|기준|조회|알려주세요|보여주세요|얼마(?:였나요|인가요|야)?|금액|[은는의을를 ?？.,]', '', rest)
+    if metric == '재고':
+        if q['preferred'] == '누적' or '3개월' in rest or '당분기' in rest:
+            return None
+        rest = re.sub('자사|당사|우리회사|장부가|장부|기말|말일', '', rest)
+        if rest not in ('재고', '재고자산', '인벤토리', 'inventory'):
+            return None
+        return (quarter, metric, '기말')
+    rest = re.sub('누적|누계|3개월|당분기', '', rest)
+    labels = {'매출': ('매출', '매출액', '외형', 'revenue', 'sales'), '매출원가': ('매출원가', 'cogs'), '판관비': ('판관비', '판매비와관리비'), '영업이익': ('영업이익', '영업손익', 'operatingprofit')}
+    if rest in labels[metric]:
+        return (quarter, metric, q['preferred'])
+    return None
+
+def quarter_history(result):
+    """Keep operand dates distinct from the date a difference became knowable."""
+    records = []
+    derived = result['method'] == 'annual_less_q3_ytd'
+    gap = result['gap_check']
+    sources = result['sources']
+    entries = [('연간' if derived else '공시', sources[0])]
+    if derived:
+        entries.append(('차감', sources[1]))
+    if gap:
+        entries.extend(zip(('대조 누적', '대조 차감'), gap['sources']))
+    for pos, (role, ref) in enumerate(entries):
+        cell = ref['cell']
+        detail = f"{ref['q']} · {result['metric']} {cell['span']} {cell['raw']} 백만원 · 표 {cell['table']} 행 {cell['row']} 열 {cell['col']}"
+        if pos == 0 and derived:
+            detail += f" · 연간 − 3분기 누적 = 4분기 {result['value']:,} 백만원"
+        if pos == 0 and gap:
+            detail += f" · 공시 3개월 − 누적 차감값 = {gap['gap']:+,} 백만원"
+        records.append(dict(source=result['issuer'], kind='DART 연결 · ' + role, published=ref['published'], detail=detail, url=ref['section']['url']))
+    return records
+
 def query(req):
     q = interpret(req.text, req.day, req.scope)
     facts = []
@@ -483,12 +611,24 @@ def query(req):
             continue
     facts.sort(key=lambda f: f['period'] != q['preferred'])
     announcement = release.lookup(q, req.day)
-    suggestion = recommend(q, req.answers, facts or announcement)
+    extra = error = None
+    args = None if facts or announcement else quarter_request(q, req.text, req.day)
+    if args:
+        try:
+            extra = quarter_evidence(quarter_costs.history(req.day), req.day, *args)
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            error = '분기 원문 검수 필요'
+    confirmed = bool(facts or announcement or extra)
+    suggestion = recommend(q, req.answers, confirmed)
+    if error:
+        suggestion['reason'] = error + ' · 자료 검증에 실패해 금액을 표시하지 않습니다.'
     if announcement and (not facts):
         suggestion['reason'] = '현재 회사 실적 발표의 억 원 단위 수치만 확인됩니다. 세부 효과는 추가 확인이 필요합니다.'
     items = interview.history(q, req.day, facts, announcement)
-    chosen = interview.select(q, req.answers, suggestion, items, bool(facts or announcement))
-    return dict(intent=q, facts=facts, announcement=announcement, suggestion=chosen, history=items)
+    if extra:
+        items.extend(quarter_history(extra))
+    chosen = interview.select(q, req.answers, suggestion, items, confirmed)
+    return dict(intent=q, facts=facts, announcement=announcement, suggestion=chosen, history=items, quarter_evidence=extra, quarter_error=error)
 
 def calculate(ds, actuals, req):
 

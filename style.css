@@ -288,3 +288,9 @@ nav button.active{background:#125f5b;color:white;border-color:#125f5b}
   #sourceDialog .paper{max-height:46dvh}
   .cellCaption{font-size:13px}
 }
+
+.quarterAmount{width:100%;background:#eef8f6;color:#104e49;border-left:4px solid #096c67;padding:12px}
+.quarterAmount b{display:block;font-size:21px;margin:5px 0}
+.quarterRef{padding:10px 0;border-top:1px solid #dfe5ed;overflow-wrap:anywhere}
+.quarterRef summary{cursor:pointer;font-weight:600}
+.quarterRef a,.quarterRef small{display:block;margin-top:8px}

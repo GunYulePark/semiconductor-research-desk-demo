@@ -106,7 +106,35 @@ function openFact(f,index){
   add(details,'summary','접수번호 '+f.receipt+' · 원본 정보');
   add(details,'div','본문 '+f.version+' · 수집 '+f.collected+' · SHA-256 '+f.sha256);
 }
-function render({intent:q,facts,suggestion:s,announcement,history}){
+function showQuarter(row){
+  const derived=row.method==='annual_less_q3_ytd', gap=row.gap_check;
+  const v=$('viewer'), fmt=n=>n.toLocaleString('ko-KR');
+  $('state').textContent=derived?'4분기 계산 · 공시 2건':'실제 공시 · 직접 기재';
+  const box=add($('facts'),'div','','quarterAmount');
+  add(box,'small',[row.issuer,row.scope,row.q,row.period,row.metric].join(' · '));
+  add(box,'b',fmt(row.value)+' '+row.unit);
+  add(box,'small',row.published+' 공개 기준 · '+(derived?'연간 − 3분기 누적':'원문 금액'));
+  const equation=(refs,n)=>refs.map(x=>'('+fmt(x.cell.value)+')').join(' − ')+' = '+fmt(n)+' '+row.unit;
+  if(derived)add(v,'p',equation(row.sources,row.value));
+  if(gap){
+    add(v,'strong','3개월 공시액과 누적 차감값이 다릅니다.');
+    add(v,'p',equation(gap.sources,gap.value)+' · 공시액과의 차이 '+fmt(gap.gap)+' '+row.unit+' · 원인 미확인, 공시액 유지');
+  }
+  for(const [i,r] of row.sources.concat(gap?.sources||[]).entries()){
+    const cell=r.cell, section=r.section;
+    const block=add(v,'details','','quarterRef');
+    const role=derived?['연간','차감'][i]:['원문','대조 누적','대조 차감'][i];
+    add(block,'summary',role+' · '+r.q+' '+cell.span+' · '+cell.raw+' '+row.unit);
+    add(block,'p',section.section+' · '+cell.label+' · 표 '+cell.table+' · '+cell.row+'행 '+cell.col+'열');
+    for(const [name,url] of [['DART 원문 ↗',section.url],[r.published+' 접수 '+r.receipt+' ↗',r.main]]){
+      const link=add(block,'a',name);
+      link.href=url;link.target='_blank';link.rel='noreferrer';
+    }
+    add(block,'small','수집 '+section.collected+' · SHA-256 '+section.sha256);
+  }
+}
+
+function render({intent:q,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error}){
   if(announcement){
     const a=$('announcement');
     const link=add(a,'a','회사 발표 ↗');
@@ -121,7 +149,12 @@ function render({intent:q,facts,suggestion:s,announcement,history}){
   if(q.metric==='재고' && !q.unsupported){
     add($('intent'),'div',q.inventory_unmatched?'요청한 대상·단위 미확인 · 자사 금액 표시 제외':'자사 장부금액 이력 · 고객사 및 수량은 미확인','muted');
   }
-  if(!facts.length) add($('facts'),'p',q.ambiguous?'비교 기준 확인 전 · 가이던스 미저장':'조회 가능한 DART 검수 셀이 없습니다.','muted');
+  if(quarter) showQuarter(quarter);
+  else if(error){
+    $('state').textContent='검증 실패';
+    add($('facts'),'p',error+' · 금액 표시 보류');
+  }
+  else if(!facts.length) add($('facts'),'p',q.ambiguous?'비교 기준 확인 전 · 가이던스 미저장':'조회 가능한 DART 검수 셀이 없습니다.','muted');
   facts.forEach((f,i)=>{
     const b=button($('facts'),f.period+' · '+(f.start?f.start+' ~ ':'')+f.end,()=>openFact(f,i));
     add(b,'b',f.eok+'억 원');add(b,'small',f.raw+' '+f.unit+' ↗');
@@ -130,7 +163,7 @@ function render({intent:q,facts,suggestion:s,announcement,history}){
   if(history.length){
     const timeline=$('timeline');
     add(timeline,'h3','공개 이력 · '+history.length+'개 근거');
-    if(!facts.length&&!announcement)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
+    if(!facts.length&&!announcement&&!quarter&&!error)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
     if(q.forecast_only)$('state').textContent='증권사 추정 · 실제값 제외';
     for(const item of history){
       const line=add(timeline,'div','','entry');

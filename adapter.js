@@ -5,7 +5,16 @@ const resource = async file => {
   return response;
 };
 const asset=file=>resource(file).then(r=>r.json());
-const initial=asset('initial.json');
+// The startup shortcut is optional. Never render a mismatched cached report.
+async function loadInitial(){
+  const response=await resource('initial.json');
+  const bytes=await response.arrayBuffer();
+  const digest=await crypto.subtle.digest('SHA-256',bytes);
+  const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  if(hex!=='aa251be6b43d495eee3e8b7c872d796111ade50645d939087b7342b96b43554e')return null;
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+const initial=loadInitial().catch(()=>null);
 const snapshots=new Map(), readItems=new Set();
 const notice=document.getElementById('sessionInfo');
 const readyText=notice.textContent;
@@ -71,7 +80,10 @@ async function deskFetch(url,opts={}){
   const args=opts.body?JSON.parse(opts.body):Object.fromEntries(u.searchParams);
   const day=args.day;
   if(path==='/query' && day==='2024-11-15' && args.text==='이번 3분기 매출 수준' &&
-     args.scope==='연결' && !Object.keys(args.answers||{}).length)return Response.json(await initial);
+     args.scope==='연결' && !Object.keys(args.answers||{}).length){
+    const cached=await Promise.race([initial,engine.then(call=>call?null:initial)]);
+    if(cached)return Response.json(cached);
+  }
   if(['/evidence/search','/query','/scenario','/quarters/scenario','/quarters/compare','/quarters/investment','/prediction','/investment/preview'].includes(path)){
     const call=await engine;
     if(!call)throw Error('Python unavailable');

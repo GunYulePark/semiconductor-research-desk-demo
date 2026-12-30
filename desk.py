@@ -57,7 +57,17 @@ def run_browser(path,payload):
     if path=="/query":
         answers=NS(**{**defaults,**params.get("answers",{})})
         return query(NS(day=day,scope=params.get("scope","연결"),text=params["text"],answers=answers))
-    if path in ("/quarters/scenario","/quarters/compare"):
+    if path in ("/quarters/scenario","/quarters/compare","/quarters/investment"):
+        if path=="/quarters/investment":
+            raw=params.pop("case",None)
+            first=params.pop("first_quarter",None)
+            confirmed=params.pop("incremental_only",False)
+            if not isinstance(raw,dict) or set(raw)!=set(cap_ranges)|{"day"}:
+                raise ValueError("투자 가정 항목을 확인하세요.")
+            if not isinstance(raw["day"],str) or not isinstance(first,str) or not re.fullmatch(r"[0-9]{4}Q[1-4]",first):
+                raise ValueError("투자 기준일과 첫 분기를 확인하세요.")
+            case=NS(day=date.fromisoformat(raw["day"]),**{k:number(raw[k],*v) for k,v in cap_ranges.items()})
+            validate_schedule(case)
         if path=="/quarters/compare":
             review_day=date.fromisoformat(params.pop("review_day",""))
         limits={"price_pct":(-100,500,4),"volume_pct":(-100,500,4),
@@ -70,7 +80,10 @@ def run_browser(path,payload):
         values=[{k:number(s[k],*v) for k,v in limits.items()} for s in steps]
         if path=="/quarters/compare":
             return compare_path(data["quarters"],day,values,review_day)
-        return project(data["quarters"],day,values)
+        result=project(data["quarters"],day,values)
+        if path=="/quarters/investment" and result["available"]:
+            return combine_investment(result,case,first,confirmed,simulate(case))
+        return result
     if path=="/scenario":
         if not visible([data["base"]["ds"]],day):
             return {"available":False}
@@ -585,6 +598,29 @@ def compare_path(rows, day, steps, review_day):
             row.update(actual=values, difference=difference, sources=refs, status='reported', bridge=profit_difference(step['values'], values))
         matched.append(row)
     return dict(available=True, mode='retrospective_simulation', day=day, review_day=review_day, anchor_q=path['anchor_q'], unit=path['unit'], rows=matched)
+
+def combine_investment(path, case, first_quarter, incremental_only, schedule):
+    """T+0 is explicitly rebased to the first simulated quarter, not today's date."""
+    if incremental_only is not True or case.day != path['day']:
+        raise ValueError('같은 기준일과 기존 가정에 포함되지 않은 증분 투자만 허용합니다.')
+    steps = path['projection']
+    if first_quarter != steps[0]['q']:
+        raise ValueError('투자 시작 기준 분기를 다시 확인하세요.')
+    rows = []
+    flows = schedule['rows']
+    if len(flows) != case.ready + case.life:
+        raise ValueError('투자 일정 전체가 필요합니다.')
+    for i, step in enumerate(steps):
+        active = i < len(flows)
+        flow = flows[i] if active else dict(t=i, **{k: D(0) for k in ('sales', 'ebit', 'spend', 'dep', 'book', 'tax', 'invested', 'recovery', 'flow', 'pv')})
+        cash_cost = case.costs if active and i >= case.production else D(0)
+        expected = flow['sales'] - cash_cost - flow['dep']
+        fcff = expected - flow['tax'] + flow['dep'] - flow['spend'] - flow['invested'] + flow['recovery']
+        if flow['t'] != i or expected != flow['ebit'] or fcff != flow['flow']:
+            raise ValueError('투자 손익 또는 현금흐름 불일치')
+        before = step['values']
+        rows.append(dict(q=step['q'], before=before, increment=flow, cash_cost=cash_cost, combined_sales=before['sales'] + flow['sales'], combined_profit=before['profit'] + flow['ebit']))
+    return dict(available=True, mode='simulation', unit=path['unit'], first_quarter=first_quarter, incremental_only=True, case=case, investment_formula=schedule['formula'], path=path, rows=rows, remaining_quarters=max(0, len(flows) - len(rows)))
 
 FORMULA = 'incremental-fcff-v1'
 

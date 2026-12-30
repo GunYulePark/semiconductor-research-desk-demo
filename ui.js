@@ -327,6 +327,7 @@ function rollingPanel(host){
   button(panel,'모의 가정 초기화',setupModel);
   const result=add(panel,'div','');
   result.id='rollingResult';
+  const draft={};
   let ticket=0;
   async function calculatePath(){
     const id=++ticket,day=$('day').value;
@@ -375,6 +376,7 @@ function rollingPanel(host){
       add(effects,'p','기준 매출총이익에 가격·물량의 누적 변동률과 두 변동률의 곱을 각각 적용합니다. 원가율 효과는 변경 매출 × 누적 원가율 변화의 음수입니다. 반올림 전 합계를 검증합니다.');
       add(result,'p','매출 = 기준 매출 × 가격 배수 × 물량 배수. 영업이익 = 매출 − 매출원가 − 판관비. CAPEX는 포함하지 않습니다.','muted');
       rollingSources(result,data.anchor_sources);
+      rollingInvestment(result,day,steps,data.projection[0].q,draft);
       rollingReview(result,day,steps);
     }catch{if(id===ticket)add(result,'aside','계산 실패 · 엔진과 자료를 확인하세요.');}
   }
@@ -404,7 +406,7 @@ function rollingSources(parent,sources,caption="기준 공시 및 원문 셀"){
 function rollingReview(parent,day,steps){
   const box=add(parent,'details','');
   box.id='rollingReview';
-  add(box,'summary','실제 결과와 사후 비교');
+  add(box,'summary','실제 결과와 사후 비교 · 증분 투자 제외');
   add(box,'p','모의 기준일 '+day+'을 유지합니다. 확인일까지 공개된 정기보고서의 실제값에서 모의값을 뺍니다. 당시 저장된 전망의 예측력 평가는 아닙니다.');
   const line=add(box,'div','','line');
   const label=add(line,'label','결과 확인일 (KST) ');
@@ -449,6 +451,70 @@ function rollingReview(parent,day,steps){
       }
     }catch{if(call===version)add(area,'aside','결과 비교 실패 · 기준일과 자료를 확인하세요.');}
   });
+}
+
+function rollingInvestment(parent,day,steps,first,draft){
+  const box=add(parent,'details','');
+  box.id='rollingInvestment';
+  add(box,'summary','증분 투자 연결 · 모의 CAPEX');
+  add(box,'p','여기서 T+0은 첫 모의 분기 '+first+'입니다. 집행 → 사용 가능 → 양산 순으로 분기 수를 입력하세요. 공시 계약금액이나 기존 승인안을 가져오지 않습니다.');
+  add(box,'p','상각은 사용 가능 시점부터, 매출과 현금영업비용은 양산부터 발생합니다. 비용에 투자액·상각비·세금을 넣지 마세요. 결과는 아래 표에만 반영됩니다.','muted');
+  const grid=add(box,'div','','investFields'),fields={};
+  let ticket=0;
+  for(const [k,name] of Object.entries(investLabels)){
+    const input=add(add(grid,'label',name),'input','');
+    input.type='number';input.min=k==='life'?'1':'0';
+    input.step=['paid','ready','production','life','quantity'].includes(k)?'1':'any';
+    input.required=true;input.id='increment-'+k;
+    input.value=draft[k]??'';
+    fields[k]=input;
+    input.oninput=()=>{draft[k]=input.value;confirm.checked=false;clear();};
+  }
+  const label=add(box,'label','');
+  const confirm=add(label,'input','');
+  confirm.type='checkbox';confirm.id='confirmIncrement';confirm.style.width='auto';
+  add(label,'span',' 위 가격·물량·원가율·판관비에 포함되지 않은 추가 투자입니다.');
+  const actions=add(box,'div','','line');
+  const execute=button(actions,'증분 투자 계산',run);
+  const area=add(box,'div','');
+  area.id='incrementResult';area.setAttribute('aria-live','polite');
+  function clear(){ticket++;area.replaceChildren();execute.disabled=!confirm.checked;}
+  confirm.onchange=clear;
+  clear();
+  async function run(){
+    if(!confirm.checked)return;
+    const id=++ticket,project={day};
+    area.replaceChildren();
+    for(const [key,input] of Object.entries(fields)){
+      if(!input.reportValidity())return;
+      project[key]=input.value;
+    }
+    execute.disabled=true;
+    try{
+      const body={day,steps,first_quarter:first,incremental_only:true,case:project};
+      const res=await deskFetch('/quarters/investment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const data=await res.json();
+      if(id!==ticket||!box.isConnected)return;
+      if(!res.ok||!data.available){
+        add(area,'aside',typeof data.detail==='string'?data.detail:'투자액·분기 순서·입력 범위를 확인하세요.');return;
+      }
+      add(area,'h3','투자 전후 연결 손익 · 모의 · 백만원');
+      const table=predTable(area,['분기','기존 매출','증분 매출','합산 매출','기존 영업이익','증분 영업이익','합산 영업이익']);
+      add(area,'h3','투자 건의 현금흐름 · 백만원');
+      const cash=predTable(area,['분기','집행','장부가','상각','현금영업비용','세금','운전자본 투입','회수','증분 FCFF']);
+      for(const row of data.rows){
+        const x=row.increment,b=row.before;
+        predRow(table,[row.q,...[b.sales,x.sales,row.combined_sales,b.profit,x.ebit,row.combined_profit].map(amount)]);
+        predRow(cash,[row.q,...[x.spend,x.book,x.dep,row.cash_cost,x.tax,x.invested,x.recovery,x.flow].map(amount)]);
+      }
+      if(data.remaining_quarters)add(area,'aside','표시 기간 이후 '+data.remaining_quarters+'개 분기가 남습니다. 종료 시점까지의 회수액을 앞당기지 않았습니다.');
+      add(area,'p','증분 영업이익 = 증분 매출 − 현금영업비용 − 상각. 증분 FCFF = 증분 영업이익 − 세금 + 상각 − 집행 − 운전자본 투입 + 회수. 할인율은 현재가치에만 적용합니다.','muted');
+      const raw=add(area,'details','');
+      add(raw,'summary','모의 입력·산식 버전·반올림 전 내역');
+      add(raw,'pre',JSON.stringify({case:data.case,start:first,formula:data.investment_formula,rows:data.rows},null,2));
+    }catch{if(id===ticket)add(area,'aside','증분 투자 계산 실패 · 입력과 계산 엔진을 확인하세요.');}
+    finally{if(id===ticket)execute.disabled=!confirm.checked;}
+  }
 }
 
 ;

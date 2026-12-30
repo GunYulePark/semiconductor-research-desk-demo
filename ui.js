@@ -155,7 +155,7 @@ function render({intent:q,facts,suggestion:s,announcement,history}){
       (q.unit==='수량'?['출하 증가','감산']:['수량 감소','평가 변동']);
   }
   if(answers.base)groups.base=['올해 추정치','전년 확정치'];
-  const labels={demand:'주문 증가 원인',commitment:'물량 확보 단계',stage:'진행 단계',delay:'영향 단계',driver:'매출 변화 요인',owner:'대상',unit:'기준',cause:'감소 원인',base:'비교 기준'};
+  const labels={demand:'주문 증가 원인',commitment:'물량 확보 단계',shipment:'출하량의 성격',stage:'진행 단계',delay:'영향 단계',driver:'매출 변화 요인',owner:'대상',unit:'기준',cause:'감소 원인',base:'비교 기준'};
   if(Object.keys(groups).length) add($('answers'),'h3','모의 답변 · 선택 시 기록');
   for(const key of Object.keys(labels)){
     if(!groups[key])continue;

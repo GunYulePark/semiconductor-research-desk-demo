@@ -344,9 +344,9 @@ def recommend(q, answers, facts):
         return ask('I4', owner + ' · ' + answers.cause + ' (모의 답변)', follow[answers.cause], context + '답변의 원인을 추가로 검증해야 합니다.')
     return ask('I2' if qty else 'I3', hypothesis, owner + (' 재고 수량 감소가 출하 증가 때문인가요, 감산 때문인가요?' if qty else ' 재고 금액 감소에서 수량 감소와 단가·평가 변동의 영향을 나눠 주시겠어요?'), context + ('생산 축소로도 수량은 줄 수 있습니다.' if qty else '평가액 변화만으로도 금액이 줄 수 있어 수요 회복을 단정할 수 없습니다.'), {'cause': causes})
 
-OPTIONS = {'demand': ['재고 보충', '최종 판매 증가', '선구매'], 'commitment': ['수요 전망', '예약', '확정 주문'], 'stage': ['생산 개시', '고객 인증', '첫 출하'], 'delay': ['장비 반입', '양산 일정', '영향 미확인'], 'driver': ['판매단가', '출하량', '제품 구성']}
+OPTIONS = {'demand': ['재고 보충', '최종 판매 증가', '선구매'], 'commitment': ['수요 전망', '예약', '확정 주문'], 'shipment': ['출하 계획', '출하 실적'], 'stage': ['생산 개시', '고객 인증', '첫 출하'], 'delay': ['장비 반입', '양산 일정', '영향 미확인'], 'driver': ['판매단가', '출하량', '제품 구성']}
 
-LABELS = {'demand': '주문 증가 원인', 'commitment': '물량 확보 단계', 'stage': '진행 단계', 'delay': '영향 단계', 'driver': '매출 변화 요인'}
+LABELS = {'demand': '주문 증가 원인', 'commitment': '물량 확보 단계', 'stage': '진행 단계', 'shipment': '출하량의 성격', 'delay': '영향 단계', 'driver': '매출 변화 요인'}
 
 TOPICS = {'주문': ('demand', '최종 수요와 재고 축적 구분', '늘어난 주문은 재고 보충, 최종 판매 증가, 선구매 중 어느 쪽에 가깝나요?', '일시적인 주문은 다음 분기에 반복되지 않을 수 있습니다.', ['재고 보충 이후에도 반복 발주가 이어지고 있나요?', '최종 판매와 실제 출하 추이가 같은 방향인가요?', '선구매로 다음 분기 예정 물량이 앞당겨졌나요?']), '수주': ('commitment', '수요 전망과 주문 확정 구분', '확보한 물량은 고객 수요 전망, 예약, 확정 주문 중 어느 단계인가요?', '확보 물량의 구속력에 따라 출하 가정을 다르게 검토합니다.', ['확정 발주로 전환되는 시점은 언제인가요?', '예약의 취소나 물량 조정이 가능한가요?', '확정 주문이라도 고객 요청에 따라 납기를 이연할 수 있나요?']), '출하': ('stage', '생산과 출하 시차 확인', '안내하신 일정은 생산 개시, 고객 인증, 첫 출하 중 어느 단계인가요?', '생산을 시작해도 당기에 출하되거나 매출로 인식된다고 볼 수 없습니다.', ['고객 인증 완료 전 생산분의 출하 일정은 언제인가요?', '고객 인증 후 상업 출하까지 얼마나 걸리나요?', '첫 출하분의 매출 인식 조건은 무엇인가요?']), '장비': ('delay', '장비 납기와 양산 일정 구분', '공개 가능한 범위에서 장비 반입과 양산 중 어느 단계에 영향이 있나요?', '납기 변화가 바로 양산 지연을 의미하지 않습니다.', ['반입 시점의 변화는 설치 일정 내에 흡수할 수 있나요?', '양산 일정 변화가 첫 출하에도 영향을 주나요?', '어떤 공개 일정으로 영향을 다시 확인할 수 있을까요?']), '매출': ('driver', '가격과 물량 분리', '공개 가능한 매출 변화의 주된 요인은 무엇인가요?', '같은 매출 변화도 서로 다른 제품 가정에서 발생할 수 있습니다.', ['동일 사양 기준으로도 단가가 달라졌나요?', '출하량 변화가 최종 판매 흐름과 일치하나요?', '제품별 단가를 고정해도 고가품 비중 효과가 남나요?'])}
 
@@ -390,6 +390,13 @@ def select(q, answers, primary, items, confirmed):
         first = candidate(primary['rule'], primary['hypothesis'], primary['question'], primary['reason'], [2, 2, 2] if priority else [2, 2, 1], bool(confirmed))
         first['choices'] = primary['choices']
         candidates.append(first)
+    if primary and primary['rule'] == 'Q1':
+        controls['shipment'] = OPTIONS['shipment']
+        value = answers.shipment
+        if value in controls['shipment']:
+            candidates[0]['excluded'] = '모의 답변으로 구분 · ' + value
+            plan = value == '출하 계획'
+            candidates.append(candidate('Q2' if plan else 'Q3', value + ' · 모의 답변', '계획의 비교 기준은 직전 분기 실적인가요, 기존 계획인가요?' if plan else '실제 출하 변화가 고객의 최종 판매 흐름과 일치하나요?', '비교 기준이 다르면 같은 계획도 증감 방향이 달라질 수 있습니다.' if plan else '고객의 재고 조정도 출하에 영향을 줍니다. 모의 답변은 공개 실적 근거가 아닙니다.', [2, 2, 1]))
     if topic in TOPICS and (not primary or primary['rule'] == 'S1'):
         key, hypothesis, prompt, reason, follow = TOPICS[topic]
         options = OPTIONS[key]
@@ -651,7 +658,7 @@ def evaluate(rows, start=None, end=None):
     metrics = {k: scores([s[k] for s in tests]) for k in TARGETS} if tests else {}
     return dict(tests=tests, metrics=metrics, small=len(tests) < MIN_EVAL, minimum=MIN_EVAL, history=rows)
 
-defaults={'demand': '', 'commitment': '', 'stage': '', 'delay': '', 'driver': '', 'owner': '', 'unit': '', 'cause': '', 'base': ''}
+defaults={'demand': '', 'commitment': '', 'shipment': '', 'stage': '', 'delay': '', 'driver': '', 'owner': '', 'unit': '', 'cause': '', 'base': ''}
 
 ranges={'dram_p': (-100, 500, 4), 'dram_q': (-100, 500, 4), 'nand_p': (-100, 500, 4), 'nand_q': (-100, 500, 4), 'cost_pp': (-100, 500, 4), 'sga_delta': (-100000, 100000, 3)}
 

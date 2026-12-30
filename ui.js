@@ -1266,6 +1266,7 @@ async function loadSectors(){
         const card=add(rows,'div','','lookupItem');
         add(card,'strong',item.issuer+' · '+item.kind);
         add(card,'div',item.title);
+        if(item.cautions?.length)add(card,'aside','판단 보류 · '+item.cautions.join(' / '));
         add(card,'blockquote',item.excerpt);
         if(item.warning)add(card,'aside',item.warning);
         link(card,'원문 열기',item.url);
@@ -1275,7 +1276,7 @@ async function loadSectors(){
         if(item.matches.length)add(proof,'p','일치어 '+item.matches.join(' · '));
         if(item.evidence_status==='candidate_only'){
           add(proof,'p','어휘 순위 '+(item.lexical??'상위 5개 밖')+' · 의미 순위 '+(item.semantic??'상위 5개 밖'));
-          if(!item.lexical)add(card,'small','의미 검색 후보 · 원문 직접 확인 필요');
+
         }
         add(proof,'p',item.digest_scope+' SHA-256 '+item.digest,'muted');
       }
@@ -1285,7 +1286,7 @@ async function loadSectors(){
     }
   }
   $('openLookup').onclick=()=>{
-    $('lookupDay').textContent=$('day').value+' KST 기준 · 검수한 공개 자료에서 어휘로 찾습니다. 검색 순위는 가설의 신뢰도를 의미하지 않습니다.';
+    $('lookupDay').textContent=$('day').value+' KST 기준 · 검수한 공개 자료에서 어휘로 찾습니다. 후보는 자동 반영하지 않습니다. 경고가 없어도 발행처·대상·기간을 확인하세요.';
     input.value=$('memo').value.slice(0,500);
     issuer.replaceChildren(new Option('전체 발행처',''));
     modal.showModal(); input.focus(); input.select(); search();

@@ -52,7 +52,7 @@ def run_browser(path,payload):
     day=date.fromisoformat(params.pop("day"))
     if path=="/evidence/search":
         docs=[doc for doc in data["sources"] if doc["available"]<=day.isoformat()]
-        return dict(mode="bm25",items=rank_sources(docs,params["text"],day.isoformat(),params.get("issuer","")),
+        return dict(mode="bm25",items=review_candidates(rank_sources(docs,params["text"],day.isoformat(),params.get("issuer","")),params["text"]),
                     issuers=sorted({doc["issuer"] for doc in docs}))
     if path=="/query":
         answers=NS(**{**defaults,**params.get("answers",{})})
@@ -120,6 +120,72 @@ def rank(candidates,text,day,issuer="",limit=5):
         score=sum(log(1+(len(docs)-freq[t]+0.5)/(freq[t]+0.5))*2.2*bow[t]/(bow[t]+norm) for t in matches)
         results.append(dict(doc,score=round(score,6),matches=matches))
     return sorted(results,key=lambda r:(-r["score"],r["key"]))[:limit]
+
+
+# These checks explain possible mismatches. They never establish a fact.
+COMPANIES = {
+    "SK하이닉스":r"하이닉스|hynix|000660",
+    "삼성전자":r"삼성전자|samsung|005930",
+    "한미반도체":r"한미반도체|042700",
+    "마이크론":r"마이크론|micron",
+    "엔비디아":r"엔비디아|nvidia",
+}
+MEASURES = {
+    "영업이익률":r"영업이익률|영업마진|operatingmargin",
+    "영업이익":r"영업이익(?!률)|영업손익",
+    "매출":r"매출(?!원가)|revenue",
+    "매출원가":r"매출원가|cogs",
+    "평균판매가격":r"평균판매가격|판매단가|asp",
+    "출하":r"출하|물량|shipment",
+    "배당":r"배당|dividend",
+    "인원":r"임직원|직원수|종업원|headcount",
+    "환율":r"환율|달러당원화",
+    "수출":r"수출|exports?",
+    "재고":r"재고|inventory",
+}
+
+
+def compact(text):
+    return re.sub(r"\s+","",unicodedata.normalize("NFKC",text).casefold())
+
+
+def period_tags(text):
+    years=set(re.findall(r"(?<!\d)20\d\d(?!\d)",text))
+    quarters=set(re.findall(r"(?<!\d)([1-4])분기",text))
+    for q,y in re.findall(r"(?<!\d)([1-4])q((?:20)?\d\d)?(?!\d)",text):
+        quarters.add(q)
+        if y:
+            years.add(y if len(y)==4 else "20"+y)
+    quarters.update(re.findall(r"q([1-4])(?!\d)",text))
+    years.update("20"+y for y in re.findall(r"(?<!\d)(\d{2})(?=년|q[1-4](?!\d))",text))
+    return years,quarters
+
+
+def review_candidates(items,text):
+    query=compact(text)
+    requested=period_tags(query)
+    results=[]
+    words=set(tokens(text))
+    for row in items:
+        flags=[]
+        content=compact(" ".join(row[k] for k in ("issuer","title","excerpt","kind")))
+        for label,patterns in (("기업",COMPANIES),("지표",MEASURES)):
+            absent=[name for name,pattern in patterns.items()
+                    if re.search(pattern,query) and not re.search(pattern,content)]
+            if absent:
+                flags.append(label+" 직접 근거 미확인 · "+", ".join(absent))
+        # Never infer the target fiscal period from the publication timestamp.
+        covered=period_tags(compact(row["title"]+" "+row["kind"]))
+        if any(not expected.issubset(found) for expected,found in zip(requested,covered)):
+            flags.append("요청 연도 또는 분기 미확인")
+        if re.search("확정|실제|실적발표",query) and "증권사" in row["kind"]:
+            flags.append("증권사 자료 · 회사 확정치로 사용 불가")
+        if not row.get("matches"):
+            flags.append("어휘 상위 후보 외 · 의미 검색 자료")
+        elif len(words)>=3 and len(set(row["matches"]))/len(words)<0.35:
+            flags.append("검색어 일부만 일치")
+        results.append(dict(row,cautions=flags,automatic_use=False))
+    return results
 
 
 rank_sources=rank

@@ -512,9 +512,51 @@ function rollingInvestment(parent,day,steps,first,draft){
       const raw=add(area,'details','');
       add(raw,'summary','모의 입력·산식 버전·반올림 전 내역');
       add(raw,'pre',JSON.stringify({case:data.case,start:first,formula:data.investment_formula,rows:data.rows},null,2));
+      investmentReview(area,body,data);
     }catch{if(id===ticket)add(area,'aside','증분 투자 계산 실패 · 입력과 계산 엔진을 확인하세요.');}
     finally{if(id===ticket)execute.disabled=!confirm.checked;}
   }
+}
+
+function investmentReview(parent,body,original){
+  const box=add(parent,'details','');
+  box.id='investmentReview';
+  add(box,'summary','투자 전후 모의 손익과 실제 공시 비교');
+  add(box,'p','기준일 '+body.day+'의 가정을 고정합니다. 실제값에서 두 모의값을 각각 뺍니다. 오차가 줄어도 실제 투자 기여도는 확인할 수 없습니다.');
+  const line=add(box,'div','','line');
+  const input=add(add(line,'label','결과 확인일 (KST) '),'input','');
+  input.id='investmentReviewDay';input.type='date';input.value=input.min=body.day;
+  input.style.width='155px';
+  const area=add(box,'div','');
+  area.id='investmentGaps';
+  let ticket=0;
+  input.oninput=()=>{ticket++;area.replaceChildren();};
+  button(line,'투자 전후 대조',async()=>{
+    const id=++ticket,review_day=input.value;
+    area.replaceChildren();
+    if(!review_day||!input.validity.valid){add(area,'aside','모의 기준일 이후의 날짜를 선택하세요.');return;}
+    try{
+      const response=await fetchData('/quarters/investment',{...body,review_day});
+      if(ticket!==id||!box.isConnected)return;
+      if(JSON.stringify(response.rows)!==JSON.stringify(original.rows)||
+         JSON.stringify(response.path.anchor_sources)!==JSON.stringify(original.path.anchor_sources)){
+        add(area,'aside','모의 경로나 기준 자료가 바뀌었습니다. 다시 계산하세요.');return;
+      }
+      add(area,'h3',review_day+' 공개 기준 · 백만원');
+      const table=predTable(area,['분기','항목','실제','실제 − 투자 전','실제 − 투자 후']);
+      for(const row of response.review.rows){
+        if(!row.gaps){
+          predRow(table,[row.q,'정기보고서 미확인','—','—','—']);
+          continue;
+        }
+        for(const [key,name] of [['sales','매출'],['profit','영업이익']]){
+          const v=row.gaps[key];
+          predRow(table,[row.q,name,amount(v.actual),amount(v.before_gap),amount(v.after_gap)]);
+        }
+        rollingSources(area,row.sources,row.q+' 실제 근거');
+      }
+    }catch{if(ticket===id)add(area,'aside','투자 대조 실패 · 조회일과 자료를 확인하세요.');}
+  });
 }
 
 ;

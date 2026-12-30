@@ -59,6 +59,12 @@ def run_browser(path,payload):
         return query(NS(day=day,scope=params.get("scope","연결"),text=params["text"],answers=answers))
     if path in ("/quarters/scenario","/quarters/compare","/quarters/investment"):
         if path=="/quarters/investment":
+            stamp=params.pop("review_day",None)
+            if stamp is not None and not isinstance(stamp,str):
+                raise ValueError("결과 확인일을 확인하세요.")
+            review_day=date.fromisoformat(stamp) if stamp is not None else None
+            if review_day and review_day<day:
+                raise ValueError("결과 확인일은 모의 기준일 이후로 지정하세요.")
             raw=params.pop("case",None)
             first=params.pop("first_quarter",None)
             confirmed=params.pop("incremental_only",False)
@@ -82,7 +88,10 @@ def run_browser(path,payload):
             return compare_path(data["quarters"],day,values,review_day)
         result=project(data["quarters"],day,values)
         if path=="/quarters/investment" and result["available"]:
-            return combine_investment(result,case,first,confirmed,simulate(case))
+            result=combine_investment(result,case,first,confirmed,simulate(case))
+            if review_day:
+                comparison=compare_path(data["quarters"],day,values,review_day)
+                result["review"]=review_investment(result,comparison)
         return result
     if path=="/scenario":
         if not visible([data["base"]["ds"]],day):
@@ -621,6 +630,24 @@ def combine_investment(path, case, first_quarter, incremental_only, schedule):
         before = step['values']
         rows.append(dict(q=step['q'], before=before, increment=flow, cash_cost=cash_cost, combined_sales=before['sales'] + flow['sales'], combined_profit=before['profit'] + flow['ebit']))
     return dict(available=True, mode='simulation', unit=path['unit'], first_quarter=first_quarter, incremental_only=True, case=case, investment_formula=schedule['formula'], path=path, rows=rows, remaining_quarters=max(0, len(flows) - len(rows)))
+
+def review_investment(result, comparison):
+    if not comparison['available'] or result['path']['day'] != comparison['day'] or result['path']['anchor_q'] != comparison['anchor_q']:
+        raise ValueError('모의 기준일과 기준 분기가 일치하지 않습니다.')
+    reviewed = []
+    for scenario, match in zip(result['rows'], comparison['rows'], strict=True):
+        if scenario['q'] != match['q'] or scenario['before'] != match['simulation']:
+            raise ValueError('대조 대상 손익이 일치하지 않습니다.')
+        gaps = None
+        if match['actual'] is not None:
+            gaps = {}
+            for key in ('sales', 'profit'):
+                actual = D(match['actual'][key])
+                before = actual - scenario['before'][key]
+                after = actual - scenario['combined_' + key]
+                gaps[key] = dict(actual=actual, before_gap=before, after_gap=after)
+        reviewed.append(dict(q=match['q'], status=match['status'], sources=match['sources'], gaps=gaps))
+    return dict(review_day=comparison['review_day'], mode='retrospective_simulation', realized_project_effect=None, rows=reviewed)
 
 FORMULA = 'incremental-fcff-v1'
 

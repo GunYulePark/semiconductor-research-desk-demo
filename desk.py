@@ -322,7 +322,8 @@ def interpret(text, day, scope):
     unsupported = len(metrics) > 1 or bool(re.search('총이익|원가율|증가율|비율|이익률|회전율|삼성|전분기|상반기|하반기', checks)) or (not qualitative and bool(products)) or (len(products) > 1)
     conflict = ''
     clarification_reason = ''
-    if has('현대차|현대자동차|기아차|한미반도체|한미semi|hanmisemi|042700|samsung|sk스퀘어|sksquare|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사|다른회사|다른기업'):
+    other_company = re.search('(?<![a-z])(?:apple|intel|kioxia|sandisk|western\\s+digital|amd)(?![a-z])', text.lower())
+    if other_company or has('현대차|현대자동차|기아차|한미반도체|한미semi|hanmisemi|042700|samsung|sk스퀘어|sksquare|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사|다른회사|다른기업|애플|인텔(?!리전스)|키옥시아|샌디스크|웨스턴디지털|경쟁업체|경쟁기업|동종사|동종업체|타기업|타업체'):
         conflict = '다른 기업의 자료를 확인하려면 어느 발행사의 어느 기간 공시를 기준으로 삼을까요?'
         clarification_reason = 'SK하이닉스 수치로 다른 기업의 실적을 대체할 수 없습니다. 비교할 기업의 공시 원문에서 연결·별도 범위를 먼저 확인해 주세요.'
     elif re.search('(?<![0-9])(?!000660)[0-9]{6}(?![0-9])', text):

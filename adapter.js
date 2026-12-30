@@ -1,20 +1,20 @@
 // Keep memo text in this tab. Only static assets are fetched over the network.
-const resource = async file => {
-  const response=await window.fetch(file);
+const resource = async (file,options) => {
+  const response=await window.fetch(file,options);
   if(!response.ok)throw Error(file);
   return response;
 };
 const asset=file=>resource(file).then(r=>r.json());
-// The startup shortcut is optional. Never render a mismatched cached report.
-async function loadInitial(){
-  const response=await resource('initial.json');
+class BuildMismatch extends Error {}
+async function verifiedText(file,expected,retry=false){
+  const response=await resource(file,retry?{cache:'reload'}:undefined);
   const bytes=await response.arrayBuffer();
   const digest=await crypto.subtle.digest('SHA-256',bytes);
   const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
-  if(hex!=='aa251be6b43d495eee3e8b7c872d796111ade50645d939087b7342b96b43554e')return null;
-  return JSON.parse(new TextDecoder().decode(bytes));
+  if(hex!==expected)throw new BuildMismatch(file);
+  return new TextDecoder().decode(bytes);
 }
-const initial=loadInitial().catch(()=>null);
+const initial=verifiedText('initial.json','aa251be6b43d495eee3e8b7c872d796111ade50645d939087b7342b96b43554e').then(JSON.parse).catch(()=>null);
 const snapshots=new Map(), readItems=new Set();
 const notice=document.getElementById('sessionInfo');
 const readyText=notice.textContent;
@@ -46,11 +46,12 @@ async function loadRuntime(){
   }
   return loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/'});
 }
-async function boot(){
+async function boot(retry=false){
   notice.textContent=readyText+' · 계산 엔진 준비 중…';
   if(!runtime)runtime=loadRuntime().catch(error=>{runtime=null;throw error;});
   const [py,code,raw]=await Promise.all([
-    runtime,resource('desk.py').then(r=>r.text()),resource('evidence.json').then(r=>r.text())
+    runtime,verifiedText('desk.py','e696ca477f4023c539900569e81ef9fbbfe0e048c5ccc9e88cfda35e3d972120',retry),
+    verifiedText('evidence.json','0b20d977aa1da8927b1bf58a6100c703600e5c377daf6049ab16cd6cbeadd40b',retry)
   ]);
   py.globals.set('raw',raw);
   py.runPython(code+'\ndata=json.loads(raw)');
@@ -60,12 +61,13 @@ async function boot(){
 }
 function unavailable(error){
   console.error(error);
-  notice.textContent=readyText+' · 계산 엔진 로드 실패. 전망 비교와 공시 조회는 가능합니다. ';
+  const reason=error instanceof BuildMismatch?' 계산 코드와 근거 자료의 배포 버전을 확인해 주세요.':'';
+  notice.textContent=readyText+' · 계산 엔진 로드 실패.'+reason+' 전망 비교와 공시 조회는 가능합니다. ';
   const retry=document.createElement('button');
   retry.textContent='계산 엔진 다시 연결';
   retry.onclick=async()=>{
     retry.disabled=true;
-    engine=boot().catch(unavailable);
+    engine=boot(true).catch(unavailable);
     if(!await engine)return;
     if(!document.querySelector('main').hidden)refresh();
     else notice.textContent=readyText+' · 연결 복구 완료. 필요한 계산을 다시 실행하세요.';

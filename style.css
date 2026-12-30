@@ -257,3 +257,14 @@ nav button.active{background:#125f5b;color:white;border-color:#125f5b}
 .effects summary{cursor:pointer;color:#14565a;font-weight:bold}
 #profit .effects tr:last-child{font-weight:bold;background:#d7ede9}
 #profit .effects :is(th,td){font-size:12px;padding:7px 4px}
+
+#lookup{width:min(740px,95vw);max-height:90vh;border:0;border-radius:14px;color:#192a42;padding:20px;overflow-wrap:anywhere}
+#lookup::backdrop{background:#16263e88}
+#lookupTitle{margin:0;border:0;padding:0}
+#lookupForm{display:grid;grid-template-columns:1fr auto auto;gap:8px}
+#lookupForm input,#lookupForm select{min-width:0;width:100%;border:1px solid #bfced8;border-radius:6px;padding:9px}
+#lookupForm button{background:#10675d;color:white}
+#lookupState{padding:14px 0;font-size:14px}
+.lookupItem{padding:16px 0;border-top:1px solid #d3dfea}
+.lookupItem blockquote{margin:10px 0;padding:10px 14px;border-left:3px solid #138878;background:#eff8f6}
+@media(max-width:560px){#lookupForm{grid-template-columns:1fr auto}#lookupText{grid-column:1/-1}#openLookup{font-size:12px;padding:5px}}

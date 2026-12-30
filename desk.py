@@ -50,6 +50,10 @@ def Scenario(day,**values):
 def run_browser(path,payload):
     params=json.loads(payload)
     day=date.fromisoformat(params.pop("day"))
+    if path=="/evidence/search":
+        docs=[doc for doc in data["sources"] if doc["available"]<=day.isoformat()]
+        return dict(mode="bm25",items=rank_sources(docs,params["text"],day.isoformat(),params.get("issuer","")),
+                    issuers=sorted({doc["issuer"] for doc in docs}))
     if path=="/query":
         answers=NS(**{**defaults,**params.get("answers",{})})
         return query(NS(day=day,scope=params.get("scope","연결"),text=params["text"],answers=answers))
@@ -73,6 +77,52 @@ def dispatch(path,payload):
     except (ValueError, ArithmeticError) as exc:
         return json.dumps({"detail":str(exc)})
 
+
+"""Deterministic candidate retrieval over reviewed excerpts, not an answer generator."""
+from collections import Counter
+from math import log
+import re
+import unicodedata
+
+ALIASES={"블랙웰":"blackwell","디램":"dram","d램":"dram","낸드":"nand","마이크론":"micron","엔비디아":"nvidia",
+         "삼성전자":"samsung","tc본더":"tc bonder","본더":"bonder","판매단가":"asp",
+         "평균판매가격":"asp","출하량":"출하","설비투자":"capex","노광장비":"duv"}
+
+
+def tokens(text):
+    text=unicodedata.normalize("NFKC",text).casefold()
+    for key,value in ALIASES.items():
+        text=text.replace(key,value)
+    terms=[]
+    for word in re.findall(r"[가-힣]+|[a-z]+[0-9]*[a-z]*|[0-9]+",text):
+        if len(word)>1 and "가"<=word[0]<="힣":
+            terms.extend(word[i:i+2] for i in range(len(word)-1))
+        elif len(word)>1 or word.isdigit():
+            terms.append(word)
+    return terms
+
+
+def rank(candidates,text,day,issuer="",limit=5):
+    # Compute frequencies only within the same historical information set.
+    docs=[r for r in candidates if r["available"]<=day and (not issuer or r["issuer"]==issuer)]
+    query=set(tokens(text))
+    if not docs or not query:
+        return []
+    bows=[Counter(tokens(" ".join(r[k] for k in ("issuer","kind","title","excerpt")))) for r in docs]
+    freq=Counter(t for bow in bows for t in bow.keys())
+    mean=sum(sum(b.values()) for b in bows)/len(bows) or 1
+    results=[]
+    for doc,bow in zip(docs,bows):
+        matches=sorted(query.intersection(bow))
+        if not any(not term.isdigit() for term in matches):
+            continue
+        norm=1.2*(0.25+0.75*sum(bow.values())/mean)
+        score=sum(log(1+(len(docs)-freq[t]+0.5)/(freq[t]+0.5))*2.2*bow[t]/(bow[t]+norm) for t in matches)
+        results.append(dict(doc,score=round(score,6),matches=matches))
+    return sorted(results,key=lambda r:(-r["score"],r["key"]))[:limit]
+
+
+rank_sources=rank
 
 def periods(text):
     """Read compact fiscal labels before looking for standalone quarter digits."""

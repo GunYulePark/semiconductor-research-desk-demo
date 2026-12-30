@@ -22,6 +22,17 @@
 <div id="graph" hidden></div>
 <div id="simulation" hidden></div>
 <div id="research" hidden></div>
+<dialog id="lookup" aria-labelledby="lookupTitle">
+<div class="line"><h2 id="lookupTitle">원문 검색</h2><button id="closeLookup">닫기</button></div>
+<p id="lookupDay" class="muted"></p>
+<form id="lookupForm">
+<input type="search" id="lookupText" aria-label="근거 검색어" maxlength="500" placeholder="예시 · TC본더 계약" required>
+<select id="lookupIssuer" aria-label="발행처"><option value="">전체 발행처</option></select>
+<button type="submit">검색</button>
+</form>
+<div id="lookupState" role="status"></div>
+<div id="lookupRows"></div>
+</dialog>
 <dialog id="sourceDialog" aria-labelledby="detailHeading">
 <div class="line"><h2 id="detailHeading">원문 확대</h2><button type="button" id="closeSource">닫기</button></div>
 <div id="detailBody"></div>
@@ -35,7 +46,7 @@
 <h3>시연 예문</h3><div id="samples"></div>
 <h3>발언 기록 <small id="count"></small></h3><div id="log"></div>
 <p class="muted">이 탭에서만 보관합니다. 새로고침하면 기록이 삭제됩니다.</p></section>
-<section><h2>검색 근거 <small id="state"></small></h2>
+<section><h2>검색 근거 <small id="state"></small><button id="openLookup">원문 검색</button></h2>
 <div id="intent"></div><div id="announcement"></div><div id="facts"></div><div id="viewer"></div><div id="timeline"></div></section>
 <section><h2>가설 검증 <small>검토 전</small></h2>
 <div id="panel" aria-live="polite"></div><div id="answers"></div>

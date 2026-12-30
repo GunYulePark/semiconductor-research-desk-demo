@@ -1214,3 +1214,58 @@ async function loadSectors(){
     select.onchange();
   }catch{if(id===sectorTicket)add(box,'p','업종 비교 자료를 확인할 수 없습니다.');}
 }
+
+;
+// Keep source retrieval independent from the IR answer history.
+(()=>{
+  const modal=$('lookup'), input=$('lookupText'), issuer=$('lookupIssuer');
+  const rows=$('lookupRows'), status=$('lookupState');
+  let ticket=0;
+  function clear(){
+    ticket++;
+    rows.replaceChildren();
+    status.textContent='';
+  }
+  async function search(){
+    clear();
+    const id=ticket, day=$('day').value, text=input.value.trim();
+    if(!day||!text){status.textContent='기준일과 검색어를 확인하세요.';return;}
+    status.textContent='공개 근거를 찾고 있습니다.';
+    try{
+      const result=await fetchData('/evidence/search',{day,text,issuer:issuer.value});
+      if(id!==ticket||!modal.open)return;
+      const chosen=issuer.value;
+      issuer.replaceChildren(new Option('전체 발행처',''),...result.issuers.map(v=>new Option(v,v)));
+      issuer.value=chosen;
+      status.textContent=result.items.length?'관련 후보 '+result.items.length+'건 · 검색어 일치 순 · 최대 5건':'일치하는 공개 근거가 없습니다.';
+      for(const item of result.items){
+        const card=add(rows,'div','','lookupItem');
+        add(card,'strong',item.issuer+' · '+item.kind);
+        add(card,'div',item.title);
+        add(card,'blockquote',item.excerpt);
+        if(item.warning)add(card,'aside',item.warning);
+        link(card,'원문 열기',item.url);
+        add(card,'p',item.locator,'muted');
+        const proof=add(card,'details','');
+        add(proof,'summary','공개 '+item.published+' · 국내 사용 '+item.available);
+        add(proof,'p','일치어 '+item.matches.join(' · '));
+        add(proof,'p',item.digest_scope+' SHA-256 '+item.digest,'muted');
+      }
+      modal.scrollTop=0;
+    }catch{
+      if(id===ticket)status.textContent='검색 실패 · 자료 또는 계산 엔진 상태를 확인하세요.';
+    }
+  }
+  $('openLookup').onclick=()=>{
+    $('lookupDay').textContent=$('day').value+' KST 기준 · 검수한 공개 자료에서 어휘로 찾습니다. 검색 순위는 가설의 신뢰도를 의미하지 않습니다.';
+    input.value=$('memo').value.slice(0,500);
+    issuer.replaceChildren(new Option('전체 발행처',''));
+    modal.showModal(); input.focus(); input.select(); search();
+  };
+  input.oninput=clear;
+  issuer.onchange=search;
+  $('lookupForm').onsubmit=e=>{e.preventDefault();search();};
+  $('closeLookup').onclick=()=>modal.close();
+  $('day').addEventListener('input',()=>modal.close());
+  modal.onclose=clear;
+})();

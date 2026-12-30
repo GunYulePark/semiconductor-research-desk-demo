@@ -1,0 +1,1199 @@
+const $ = id => document.getElementById(id);
+const historyItems = [];
+let confirmedSpeech=null;
+let note = '', answers = {}, revision = 0, timer, current = -1;
+function add(parent, tag, text, cls='') {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = cls;
+  parent.append(node);
+  return node;
+}
+function button(parent, text, action) {
+  const node = add(parent,'button',text);
+  node.onclick = action; node.setAttribute('aria-label',text);
+  return node;
+}
+function snapshot() {
+  return {note,speech:confirmedSpeech,text:$('memo').value,day:$('day').value,scope:$('scope').value,answers:{...answers}};
+}
+function log() {
+  $('log').replaceChildren();
+  $('count').textContent = historyItems.length+'건';
+  historyItems.forEach((item,i)=>{
+    const node = button($('log'), item.text, ()=>{
+      cancelVoice();current=i;confirmedSpeech=item.speech;
+      for(const [id,key] of [['memo','text'],['scope','scope'],['day','day']]) $(id).value=item[key];
+      note=item.note; answers={...item.answers};
+      log(); refresh();
+    });
+    if(i===current) node.classList.add('active');
+    if(item.speech)add(node,'div','확정 전사 · '+item.speech.start+'~'+item.speech.end+'초 · 인식 원문 '+item.speech.text,'muted');
+    add(node,'div',[item.day,'기본 '+item.scope,...Object.values(item.answers),item.note].filter(Boolean).join(' · '),'muted');
+  });
+}
+function record(){
+  if(!$('memo').value.trim() || !$('day').value) return;
+  if(current<0){historyItems.unshift(snapshot());current=0;}
+  else historyItems[current]=snapshot();
+  log();
+}
+$('save').onclick=record;
+function changed(){
+  cancelVoice();confirmedSpeech=null;current=-1; answers={}; note=''; log(); refresh();
+}
+for(const id of ['memo','day','scope']) $(id).oninput=changed;
+for(const sample of ['이번 3분기 매출 수준','내년 매출은 전년 수준','재고가 정상화됐습니다','3분기 영업이익','3분기 매출원가','3분기 판관비','2분기 매출','주문이 늘었습니다','내년 물량은 대부분 확보됐습니다','양산은 예정대로입니다','장비 납기가 바뀌었습니다','3분기 D램 출하량']) {
+  button($('samples'),sample,()=>{$('memo').value=sample;changed();});
+}
+function alignEvidence(){
+  const hit=$('viewer').querySelector('#hit');
+  if(!hit||!hit.offsetWidth)return;
+  const paper=hit.closest('.paper');
+  const a=hit.getBoundingClientRect(),b=paper.getBoundingClientRect();
+  const limit=Math.min(b.bottom,window.innerHeight-18);
+  const heading=paper.querySelector('thead')?.offsetHeight||0;
+  if(a.bottom>limit||a.top<b.top+heading+5)
+    paper.scrollTop+=a.top-b.top-Math.max(heading+8,(limit-b.top)/2);
+  if(a.right>b.right-15)paper.scrollLeft+=a.right-b.right+15;
+  else if(a.left<b.left)paper.scrollLeft+=a.left-b.left-15;
+}
+$('closeSource').onclick=()=>$('sourceDialog').close();
+$('sourceDialog').onclose=()=>$('detailBody').replaceChildren();
+window.addEventListener('resize',alignEvidence);
+function enlargeFact(f){
+  const d=$('sourceDialog'),body=$('detailBody');
+  body.replaceChildren();
+  $('detailHeading').textContent=f.title+' · '+f.scope;
+  add(body,'strong',f.issuer+' · '+f.published+' 공개 · '+f.row_name+' / '+f.col_name);
+  add(body,'p',f.raw+' '+f.unit+' = '+f.eok+'억 원 · 표 '+(f.tbl+1)+' / '+(f.r+1)+'행 / '+(f.c+1)+'열');
+  const paper=add(body,'div','','paper');
+  const clone=$('viewer').querySelector('.paper').cloneNode(true);
+  const hit=clone.querySelector('#hit');
+  if(!hit)return;
+  hit.removeAttribute('id');hit.classList.add('verifiedCell');
+  paper.replaceChildren(...clone.childNodes);
+  link(body,'DART 접수 '+f.receipt,f.url);
+  add(body,'p','본문 '+f.version+' · SHA-256 '+f.sha256,'muted');
+  d.showModal();
+  const rect=hit.getBoundingClientRect(),view=paper.getBoundingClientRect();
+  if(rect.bottom>view.bottom-12)paper.scrollTop=rect.top-view.top-view.height/2;
+  if(rect.right>view.right-12)paper.scrollLeft=rect.right-view.right+12;
+}
+function openFact(f,index){
+  [...$('facts').children].forEach((b,i)=>b.classList.toggle('active',i===index));
+  const v=$('viewer');v.replaceChildren();
+  const line=add(v,'div','','line');
+  add(line,'strong',f.title);
+  const tools=add(line,'div','','sourceTools');
+  button(tools,'원문 확대',()=>enlargeFact(f));
+  const link=add(tools,'a','DART 원문 ↗');
+  link.href=f.url;link.target='_blank';link.rel='noreferrer';
+  add(v,'div',f.issuer+' · '+f.kind+' · '+f.published+' 공개 · '+f.scope,'muted');
+  add(v,'p',f.row_name+'  /  '+f.col_name+'  /  '+f.unit);
+  const paper=add(v,'div','','paper');
+  paper.innerHTML=f.html;
+  const hit=paper.querySelector('#hit');
+  if(!hit || hit.textContent.trim()!==f.raw){paper.textContent='위치 미확인';return;}
+  alignEvidence();
+  add(v,'p','표 '+(f.tbl+1)+' · '+(f.r+1)+'행 '+(f.c+1)+'열 (머리글 포함)　|　백만원 ÷ 100 = 억 원','muted');
+  const details=add(v,'details','','muted');
+  add(details,'summary','접수번호 '+f.receipt+' · 원본 정보');
+  add(details,'div','본문 '+f.version+' · 수집 '+f.collected+' · SHA-256 '+f.sha256);
+}
+function render({intent:q,facts,suggestion:s,announcement,history}){
+  if(announcement){
+    const a=$('announcement');
+    const link=add(a,'a','회사 발표 ↗');
+    link.href=announcement.url;link.target='_blank';link.rel='noreferrer';
+    add(a,'strong',announcement.published+' · '+q.metric+' '+announcement.amount.toLocaleString('ko-KR')+'억 원');
+    const d=add(a,'details','');
+    add(d,'summary','회사 발표 원문 · 억 원 단위 · 별도 수치로 사용하지 않음');
+    add(d,'div',announcement.excerpt+'…');
+  }
+  $('state').textContent=facts.length?'실제 공시 · '+facts.length+'셀':announcement?'회사 발표 · DART 미확인':'미확인';
+  $('intent').textContent=q.unsupported?'지원 범위 밖':(q.product?q.product+' ':'')+q.metric+' · '+q.label+' · '+q.scope;
+  if(q.metric==='재고' && !q.unsupported){
+    add($('intent'),'div',q.inventory_unmatched?'요청한 대상·단위 미확인 · 자사 금액 표시 제외':'자사 장부금액 이력 · 고객사 및 수량은 미확인','muted');
+  }
+  if(!facts.length) add($('facts'),'p',q.ambiguous?'비교 기준 확인 전 · 가이던스 미저장':'조회 가능한 DART 검수 셀이 없습니다.','muted');
+  facts.forEach((f,i)=>{
+    const b=button($('facts'),f.period+' · '+(f.start?f.start+' ~ ':'')+f.end,()=>openFact(f,i));
+    add(b,'b',f.eok+'억 원');add(b,'small',f.raw+' '+f.unit+' ↗');
+  });
+  if(facts.length) openFact(facts[0],0);
+  if(history.length){
+    const timeline=$('timeline');
+    add(timeline,'h3','공개 이력 · '+history.length+'개 근거');
+    if(!facts.length&&!announcement)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
+    if(q.forecast_only)$('state').textContent='증권사 추정 · 실제값 제외';
+    for(const item of history){
+      const line=add(timeline,'div','','entry');
+      const a=add(line,'a',item.published+' · '+item.source+' · '+item.kind+' ↗');
+      a.href=item.url;a.target='_blank';a.rel='noreferrer';
+      add(line,'div',item.detail,'muted');
+    }
+  }
+  const panel=$('panel');
+  add(panel,'h3','현재 가설');add(panel,'div',s.hypothesis);
+  const card=add(panel,'article','');
+  add(card,'small','추천 질문　/　'+s.rule);add(card,'div',s.question);
+  add(panel,'h3','추천 이유');add(panel,'div',s.reason);
+  const audit=add(panel,'details','');
+  add(audit,'summary','질문 우선순위 '+s.score+'/6 · 선정 내역');
+  add(audit,'p','영향도 + 가설 구분력 + 답변 가능성. 각 0~2점의 규칙 평가이며 확률이 아닙니다. 동점은 공개 근거를 우선합니다.','muted');
+  for(const item of s.audit){
+    const reason=item.excluded?'제외 · '+item.excluded:(item.rule===s.rule?'선정':'후순위');
+    add(audit,'div',item.rule+' · '+item.hypothesis+' · '+item.points.join('+')+' · '+reason,'muted');
+  }
+  const groups={...s.choices,...s.controls};
+  if(q.metric==='재고'&&!q.unsupported){
+    if(!q.owner||answers.owner) groups.owner=['자사','고객사'];
+    if(!q.unit||answers.unit) groups.unit=['금액','수량'];
+    if(answers.cause) groups.cause=q.rising?
+      (q.unit==='수량'?['생산 확대','출하 둔화']:['수량 증가','단가 상승']):
+      (q.unit==='수량'?['출하 증가','감산']:['수량 감소','평가 변동']);
+  }
+  if(answers.base)groups.base=['올해 추정치','전년 확정치'];
+  const labels={demand:'주문 증가 원인',commitment:'물량 확보 단계',stage:'진행 단계',delay:'영향 단계',driver:'매출 변화 요인',owner:'대상',unit:'기준',cause:'감소 원인',base:'비교 기준'};
+  if(Object.keys(groups).length) add($('answers'),'h3','모의 답변 · 선택 시 기록');
+  for(const key of Object.keys(labels)){
+    if(!groups[key])continue;
+    add($('answers'),'div',labels[key],'muted');
+    for(const val of groups[key]){
+      const b=button($('answers'),val,()=>{
+        if(answers[key]===val)delete answers[key];else answers[key]=val;
+        if(['owner','unit'].includes(key))delete answers.cause;
+        record();refresh();
+      });
+      b.classList.toggle('active',answers[key]===val);
+    }
+  }
+}
+function answerNote(){
+  const area=$('answers');
+  add(area,'h3','답변 메모 · 모의 IR');
+  const field=add(area,'textarea',note);
+  field.placeholder='추가 답변은 기록용이며 질문 계산에는 선택지만 반영합니다.';
+  field.setAttribute('aria-label','답변 메모');
+  field.maxLength=1000;
+  field.oninput=()=>{note=field.value;};
+  button(area,'답변 기록',record);
+}
+function refresh(){
+  const id=++revision;clearTimeout(timer);
+  if($('sourceDialog').open)$('sourceDialog').close();
+  for(const key of ['facts','viewer','panel','answers','intent','state','announcement','timeline'])$(key).replaceChildren();
+  if(!$('memo').value.trim()||!$('day').value)return;
+  timer=setTimeout(async()=>{
+    try{
+      const res=await deskFetch('/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...snapshot(),note:undefined,speech:undefined})});
+      if(!res.ok)throw Error();
+      const result=await res.json();
+      if(id===revision){render(result);answerNote();}
+    }catch{if(id===revision)$('state').textContent='조회 실패 · 계산 엔진 상태 확인';}
+  },130);
+}
+log();refresh();
+
+
+;
+const view = document.querySelector('#research');
+const desk = document.querySelector('main');
+let generation = 0;
+// One active screen. The two monitor modes share a container.
+function navigate(target){
+  const pages=[
+    ['desk','desk',desk],['reports','compare',view,loadReports],
+    ['model','model',$('simulation'),setupModel],['coverage','coverage',$('graph'),loadRelations],
+    ['monitor','watch',watchView,loadWatch],['replay','replay',watchView,loadWatch],
+    ['verify','verify',$('verification'),()=>showVerification()],
+    ['industry','industry',$('industryView'),loadIndustry],
+    ['brief','brief',$('briefView'),loadBrief],
+    ['prediction','prediction',$('predictionView'),()=>loadPrediction()],
+    ['market','market',$('marketView'),loadMarket],
+    ['investment','investment',$('investmentView'),loadInvestment],
+    ['sectors','sectors',$('sectorsView'),loadSectors]
+  ];
+  const chosen=pages.find(([name])=>name===target);
+  if(!chosen)return;
+  if(target!=='desk')cancelVoice();
+  for(const [name,id,box] of pages){
+    box.hidden=box!==chosen[2];
+    $(id).classList.toggle('active',name===target);
+    if(name===target)$(id).setAttribute('aria-current','page');
+    else $(id).removeAttribute('aria-current');
+  }
+  $('sectorTitle').hidden=target!=='sectors';
+  $('realIssuer').hidden=['replay','sectors'].includes(target);
+  $('dataTags').hidden=target==='replay';
+  $('fiction').hidden=target!=='replay';
+  window.scrollTo(0,0);
+  if(target==='desk')alignEvidence();
+  else chosen[3](target);
+}
+$('compare').onclick=()=>navigate('reports');
+$('desk').onclick=()=>navigate('desk');
+$('day').addEventListener('input',()=>{if(!view.hidden)loadReports();});
+function showSource(report,label,day,box=$('source')){
+  const f=report.values[label];
+  box.replaceChildren();
+  add(box,'strong',report.broker+' · '+label+' · '+f.raw.replace(/,$/,'')+' ('+f.unit+')');
+  const link=add(box,'a','PDF '+f.page+'쪽 열기 ↗');
+  link.target='_blank';link.rel='noreferrer';link.href=report.url+'#page='+f.page;
+  add(box,'p',f.period+' · 좌표 '+f.bbox.join(', ')+' pt','muted');
+  add(box,'p','SHA-256 '+report.sha256,'muted');
+  
+}
+async function loadReports(){
+  const ticket=++generation, day=$('day').value;
+  view.replaceChildren();
+  if(!day)return;
+  const wrap=add(view,'section','');
+  add(wrap,'h2','2024년 3분기 사전 전망');
+  add(wrap,'p','증권사 추정 · 원문 수치를 선택하면 근거를 확인할 수 있습니다.','muted');
+  try{
+    const res=await deskFetch('/reports?day='+day);
+    if(!res.ok)throw Error();
+    const {reports,differences}=await res.json();
+    if(ticket!==generation)return;
+    if(!reports.length){add(wrap,'p','기준일까지 공개된 사전 리포트가 없습니다.');return;}
+    const table=add(wrap,'table','');
+    const head=add(table,'tr','');
+    add(head,'th','지표');
+    for(const r of reports)add(head,'th',r.broker+'\n'+r.published);
+    if(reports.length===2)add(head,'th','DS − 교보');
+    for(const label of ['매출','영업이익','DRAM 출하','DRAM ASP','NAND 출하','NAND ASP']){
+      const tr=add(table,'tr','');
+      const col=add(tr,'td',label);
+      add(col,'div',reports[0].values[label].unit,'muted');
+      for(const r of reports){
+        const f=r.values[label];
+        const b=button(add(tr,'td',''),f.raw.replace(/,$/,''),()=>{
+          for(const other of table.querySelectorAll('button'))other.classList.remove('active');
+          b.classList.add('active');showSource(r,label,day);
+        });
+        b.setAttribute('aria-label',r.broker+' '+label);
+      }
+      if(reports.length===2)add(tr,'td',differences[label]);
+    }
+    add(wrap,'p','출하는 비트 출하량, ASP는 평균판매가격의 전분기 대비 변화율입니다. 두 전망의 작성일이 달라 정보 차이도 포함됩니다.');
+    for(const r of reports)if(r.warning)add(wrap,'aside',r.broker+' · '+r.warning);
+    const source=add(view,'section','');
+    add(source,'h2','원문 근거');
+    add(source,'div','').id='source';
+    table.querySelector('button').click();
+  }catch{add(wrap,'p','리포트 조회에 실패했습니다.');}
+}
+
+;
+const simulation=$('simulation');
+let modelRequest=0;
+const fields={dram_p:'DRAM 가격',dram_q:'DRAM 출하량',nand_p:'NAND 가격',nand_q:'NAND 출하량',cost_pp:'매출원가율',sga_delta:'판관비'};
+const amount=x=>Number(x).toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:2});
+$('model').onclick=()=>navigate('model');
+$('day').addEventListener('input',()=>{if(!simulation.hidden)setupModel();});
+function setupModel(){
+  simulation.replaceChildren();
+  const params=add(simulation,'section','');
+  add(params,'h2','가정 변경');
+  add(params,'p','모의 조정 · 기준 대비 증감 입력','muted');
+  for(const [key,title] of Object.entries(fields)){
+    const row=add(params,'label',title+(key==='sga_delta'?' (십억원)':' (%p)'),'line');
+    const field=add(row,'input','');
+    field.type='number';field.step='0.1';field.value=0;field.id=key;
+    field.oninput=runScenario;
+  }
+  button(params,'기준으로 초기화',setupModel);
+  add(params,'h3','기준 가정의 출처');
+  add(params,'div','').id='baseSources';
+  add(simulation,'section','').id='profit';
+  add(simulation,'section','').id='proof';
+  runScenario();
+}
+async function runScenario(){
+  const id=++modelRequest;
+  const result=$('profit'), proof=$('proof'), refs=$('baseSources');
+  [result,proof,refs].forEach(n=>n.replaceChildren());
+  add(result,'h2','2024년 3분기 · 내부 모의 추정');
+  const req={day:$('day').value};
+  if(!req.day)return;
+  for(const key of Object.keys(fields)){
+    if(!$(key).value){add(result,'p','조정 값을 입력해 주세요.');return;}
+    req[key]=$(key).value;
+  }
+  try{
+    const response=await deskFetch('/scenario',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req)});
+    const data=await response.json();
+    if(id!==modelRequest)return;
+    if(!response.ok){
+      add(result,'p',typeof data.detail==='string'?data.detail:'입력 범위와 소수 자릿수를 확인하세요.');return;
+    }
+    if(!data.available){add(result,'p','해당 기준일에는 필요한 보고서와 공시를 모두 확인할 수 없습니다.');return;}
+    const {base,changed,delta,ds,previous}=data;
+    add(result,'p','단위 십억원 · 계산 후 소수 둘째 자리까지 표시','muted');
+    const table=add(result,'table','');
+    const head=add(table,'tr','');
+    for(const h of ['구분','기준','변경 후','증감'])add(head,'th',h);
+    for(const [name,v] of Object.entries(base.values)){
+      const tr=add(table,'tr','');
+      if(['매출','영업이익'].includes(name))tr.className='total';
+      add(tr,'td',name);
+      for(const x of [v,changed.values[name],delta[name]])add(tr,'td',amount(x));
+    }
+    const effects=add(result,'details','','effects');
+    add(effects,'summary','매출·영업이익 변동 요인');
+    add(effects,'p','한 번에 한 가정만 변경한 효과와 동시 변경에 따른 추가 효과를 분리합니다. 기준 모형 대비 차이입니다.');
+    const names={...fields,dram_pq:'DRAM 가격 × 출하',nand_pq:'NAND 가격 × 출하',sales_cost:'매출 변화 × 원가율 변화'};
+    const body=predTable(effects,['가정','조정','매출 증감','영업이익 증감']);
+    for(const effect of data.bridge){
+      const unit=effect.key==='sga_delta'?' 십억원':'%p';
+      predRow(body,[names[effect.key],effect.shift===undefined?'교차 효과':Number(effect.shift)+unit,amount(effect.sales),amount(effect.profit)]);
+    }
+    predRow(body,['합계','',amount(delta['매출']),amount(delta['영업이익'])]);
+    add(effects,'p','제품별 교차 매출 = 전기 매출 × 단가 조정률 × 출하 조정률. 이 금액에 기준 매출총이익률을 곱하면 교차 영업이익입니다. 원가율 교차 효과는 전체 매출 증감 × 원가율 조정률을 차감합니다.','muted');
+    add(effects,'p','원문은 왼쪽 입력 근거에서 확인합니다. 합계는 반올림 전 금액으로 계산합니다.','muted');
+    add(result,'h3','변경 후 계산 근거');
+    for(const [name,f] of Object.entries(changed.factors)){
+      add(result,'div',name+'　'+amount(f.prior)+' × (1 + '+Number(f.p)+'%) × (1 + '+Number(f.q)+'%)');
+    }
+    add(result,'p','제품별 전기 매출에 단가와 비트 출하량 변화를 곱하고 기타 매출을 더합니다. 환율은 고정하고 제품 구성은 별도로 가산하지 않습니다.');
+    add(result,'p','영업이익 = 매출 × (1 − 원가율 '+amount(changed.rate)+'%) − 판관비 '+amount(changed.values['판관비']));
+    add(result,'aside','기준 모형 − DS 전망　매출 '+amount(data.gaps['매출'])+' · 영업이익 '+amount(data.gaps['영업이익'])+' 십억원. 전기 원가율과 판관비를 유지한 내부 계산입니다. 차이를 특정 원인에 귀속하지 않습니다.');
+    add(proof,'h2','입력 근거');
+    const source=add(proof,'div','');source.id='modelSource';
+    add(refs,'div',ds.broker+' 추정 · '+ds.published,'muted');
+    for(const label of Object.keys(ds.values)){
+      if(label==='환율'||label==='DRAM 매출'||label==='NAND 매출')continue;
+      button(refs,label,()=>showSource(ds,label,req.day,source));
+    }
+    add(refs,'div','연결 반기보고서 · 2분기 3개월','muted');
+    for(const [label,f] of Object.entries(previous)){
+      button(refs,label,()=>{
+        source.replaceChildren();
+        add(source,'strong',f.row_name+' · '+f.raw+' '+f.unit);
+        const a=add(source,'a','DART ↗');a.href=f.url;a.target='_blank';a.rel='noreferrer';
+        add(source,'p',f.published+' 공개 · '+f.col_name+' · 백만원 ÷ 1,000 = 십억원','muted');
+        add(source,'div','','paper').innerHTML=f.html;
+        source.querySelector('#hit').scrollIntoView({block:'nearest'});
+      });
+    }
+    add(proof,'p','전기 연결 매출원가 ÷ 매출 = 기준 원가율 '+amount(base.rate)+'%. 판관비는 전기 금액을 사용했습니다.');
+    if(ds.warning)add(proof,'aside',ds.warning);
+    showSource(ds,'DRAM ASP',req.day,source);
+    
+  }catch{if(id===modelRequest)add(result,'p','모형 조회에 실패했습니다.');}
+}
+
+;
+const graph=$('graph');
+let relationVersion=0;
+$('coverage').onclick=()=>navigate('coverage');
+$('day').addEventListener('input',()=>{if(!graph.hidden)loadRelations();});
+function watchButton(){}
+function citation(parent,item){
+  const a=add(parent,'a',item.issuer+' · '+item.published+' · '+item.kind+' ↗');
+  a.href=item.url;a.rel='noreferrer';a.target='_blank';
+  const quote=add(parent,'blockquote','');
+  for(const line of item.excerpt)add(quote,'div',line);
+  const details=add(parent,'details','');
+  add(details,'summary',item.locator);
+  add(details,'p',item.sha256?'수집 원문 SHA-256 '+item.sha256:'기사 제목 직접 대조 · 원본 파일 미보관','muted');
+  if(item.receipt)add(details,'p','접수번호 '+item.receipt+' · 본문 '+item.version);
+}
+async function loadRelations(){
+  const v=++relationVersion,day=$('day').value;
+  graph.replaceChildren();
+  if(!day)return;
+  try{
+    const res=await deskFetch('/relations?day='+day);
+    if(!res.ok)throw Error();
+    const data=await res.json();
+    if(v!==relationVersion)return;
+    const line=add(graph,'div','','line');
+    add(line,'h2','SK하이닉스 · HBM 관련 기업');
+    watchButton(line,{company:data.issuer,id:'000660',selected:data.selected},day);
+    add(graph,'p','공개 자료 기준. 기준일은 공개 근거에만 적용합니다. 등록해도 실적 가정은 바뀌지 않습니다.','muted');
+    if(!data.items.length)add(graph,'p','이 기준일에 확인된 관계가 없습니다.');
+    const list=add(graph,'div','','companies');
+    for(const item of data.items){
+      const card=add(list,'section','');
+      const top=add(card,'div','','line');
+      add(top,'strong',item.role+' · '+item.product);
+      watchButton(top,item,day);
+      add(card,'h2',item.company);
+      add(card,'span',item.level);
+      add(card,'p',item.reason);
+      add(card,'p',item.status,'muted');
+      citation(card,item);
+      if(item.related) citation(card,data.items.find(e=>e.id===item.related));
+    }
+  }catch{if(v===relationVersion) add(graph,'p','관계 조회 실패 · 원본과 서버 상태를 확인하세요.');}
+}
+
+;
+async function fetchData(url, body){
+  const options=body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{};
+  const res=await deskFetch(url,options);
+  if(!res.ok)throw Error('저장 또는 조회 실패');
+  return await res.json();
+}
+
+;
+const watchView=$('watchView');
+let watchTicket=0;
+$('watch').onclick=()=>navigate('monitor');
+$('replay').onclick=()=>navigate('replay');
+$('day').addEventListener('input',()=>{if(!watchView.hidden)loadWatch(watchView.dataset.mode);});
+function asOf(day){
+  $('day').value=day;
+  $('day').dispatchEvent(new Event('input'));
+}
+function link(parent,text,url){
+  const node=add(parent,'a',text+' ↗');
+  node.href=url;node.target='_blank';node.rel='noreferrer';return node;
+}
+async function loadWatch(mode){
+  const ticket=++watchTicket,day=$('day').value;
+  watchView.dataset.mode=mode;
+  watchView.replaceChildren();
+  if(!day)return;
+  try{
+    const simulated=mode==='replay';
+    const [data,extra,news,corrections]=await Promise.all([
+      fetchData('/'+mode+'?day='+day),
+      simulated?null:fetchData('/impact?day='+day),
+      simulated?null:fetchData('/newsroom?day='+day),
+      simulated?null:fetchData('/corrections?day='+day).catch(()=>({review:true,items:[]}))
+    ]);
+    if(ticket!==watchTicket)return;
+    const bar=add(watchView,'div','','line');
+    const grid=add(watchView,'div','','watchGrid');
+    const left=add(grid,'section',''), right=add(grid,'section','');
+    if(simulated)displaySimulation(data,day,bar,left,right);
+    else {
+      displayPublic(data,extra.item,day,bar,left,right);
+      showCorrections(corrections,grid);
+      const newsPanel=add(right,'div','','newsroom');
+      add(newsPanel,'h3','실제 회사 뉴스룸 · 제목 기준 '+news.groups.length+'개 묶음');
+      link(newsPanel,'SK하이닉스 RSS',news.source);
+      add(newsPanel,'p','같은 날짜와 제목을 묶었습니다. 전재·정정 여부와 본문 일치 여부는 미확인입니다.','muted');
+      if(news.status?.error)add(newsPanel,'aside',news.status.error);
+      if(news.status?.success){
+        const elapsed=Date.now()-Date.parse(news.status.success);
+        const stale=elapsed>2000*data.interval?' · 수집 지연':'';
+        add(newsPanel,'p','최근 수집 '+new Date(news.status.success).toLocaleString('ko-KR')+stale,'muted');
+      }else if(!news.status)add(newsPanel,'p','회사 뉴스룸 미수집','muted');
+      for(const g of news.groups){
+        const d=add(newsPanel,'details','');
+        add(d,'summary',g.title+' · '+g.posts.length+'건');
+        for(const post of g.posts){
+          const entry=add(d,'div','','filing');
+          link(entry,post.published.slice(0,19).replace('T',' ')+' KST',post.link);
+          add(entry,'div',post.guid+' · 수집 '+post.collected,'muted');
+        }
+      }
+    }
+  }catch{if(ticket===watchTicket)add(watchView,'p','저장 자료 조회 실패 · 자료 버전 및 서버 확인 필요');}
+}
+function displayPublic(data,impact,day,bar,left,right){
+  add(bar,'strong','실제 공시 · 보관 판본과 DART 수집본');
+  button(bar,'마지막 수집 기준',()=>asOf(data.today));
+  add(left,'h2','수집한 공시 · '+data.items.length+'건');
+  add(left,'p','수집 상태는 빌드 시점 기준입니다. 조회일 종료까지 공개된 RSS와 과거 검색 결과를 접수번호로 합칩니다. 최근 100건만 표시하며 검색 범위 밖의 자료는 누락될 수 있습니다.','muted');
+  for(const feed of data.feeds){
+    const row=add(left,'div','','feedStatus');
+    link(row,feed.name,feed.source);
+    if(feed.archive){
+      const a=feed.archive;
+      add(row,'div','최근 과거 목록 대조 · '+a.start+' ~ '+a.end+' · '+a.total+'건','muted');
+    }
+    if(feed.pending)add(row,'div','본문 대기 '+feed.pending+'건');
+    const status=feed.error?'수집 오류 · 재시도 필요':feed.late?'최근 성공 후 '+(data.interval*2/60)+'분 초과':'마지막 수집 성공';
+    add(row,'div',feed.last_success?status+' · '+new Date(feed.last_success).toLocaleString('ko-KR'):feed.error?'첫 수집 실패':'미수집','muted');
+  }
+  if(!data.items.length)add(left,'p','이 기준일에 해당하는 수집 자료가 없습니다. 최신 수집본은 마지막 수집 기준하세요.');
+  for(const item of data.items){
+    const entry=add(left,'div','','filing');
+    link(entry,item.title,item.main);
+    const clock=item.published.length===10?' · DART 검색 · 시각 미확인':' KST · RSS';
+    add(entry,'div',item.published.slice(0,16).replace('T',' ')+clock+' · '+item.receipt,'muted');
+    if(item.version){
+      const d=add(entry,'details','');
+      add(d,'summary','첫 열람 구간과 수집 근거');
+      add(d,'p',item.excerpt+'…');
+      link(d,'본문 '+item.version,item.url);
+      add(d,'div','수집 '+item.collected+' · SHA-256 '+item.digest,'muted');
+    }else add(entry,'p','본문 미수집 · 다음 실행 재시도');
+  }
+  add(right,'h2','장비 공시와 전망 연결');
+  add(right,'p','RSS 목록과 별도로 검수해 둔 계약 및 증권사 보고서입니다.','muted');
+  if(!impact){add(right,'p','조회 가능한 관련 문장이 없습니다.');return;}
+  link(right,impact.contract.issuer+' · '+impact.contract.published+' 원공시',impact.contract.url);
+  add(right,'blockquote',impact.contract.excerpt.join(' / '));
+  add(right,'p',impact.kind);
+  link(right,impact.source+' · '+impact.published+' 1쪽',impact.url);
+  add(right,'p',impact.extract);
+  add(right,'p',impact.period+'에 계약기간과 공급 전망 시점이 겹칩니다. HBM 제품군까지 일치하지만 특정 장비가 해당 제품에 사용된다는 근거는 없습니다.');
+  for(const [key,reason] of impact.drivers)add(right,'div',key+' · '+reason,'muted');
+  add(right,'aside','재검토 후보입니다. 회사 일정과 추정치는 그대로 유지합니다.');
+}
+function displaySimulation(data,day,bar,left,right){
+  add(bar,'strong','모의 재생 전용 · '+data.title+' · 실제 기업과 무관');
+  const times=add(bar,'div','');
+  for(const d of ['2024-09-25','2024-10-02','2024-10-05','2024-10-07','2024-10-15']){
+    button(times,d.slice(5),()=>asOf(d)).title=d;
+  }
+  add(left,'h2','장비 계약 판본 · '+data.filings.length+'건');
+  if(!data.filings.length)add(left,'p','공개된 모의 계약이 없습니다.');
+  for(const msg of data.warnings)add(left,'aside',msg);
+  for(const f of data.filings){
+    const row=add(left,'div','','filing');row.id=f.id;
+    add(row,'strong',f.published+' · '+f.title+' · '+f.id);
+    add(row,'blockquote',f.text);
+    if(f.change){
+      const c=f.change;
+      add(row,'div',c.before+' → '+c.after+' ('+(c.days>0?'+':'')+c.days+'일)');
+      add(row,'div','직전 '+c.previous+' 대비 금액 차이 '+c.won_delta.toLocaleString('ko-KR')+'원','muted');
+    }
+  }
+  add(left,'aside','모든 날짜와 금액은 모의 원문에서 계산합니다. 장비 계약 종료일이 바뀌어도 실제 양산·출하·매출 가정은 바뀌지 않습니다.');
+  add(right,'h2','모의 일정 검토');
+  add(right,'p','현재 모의 계약 종료일 · '+(data.calendar||'미확인'));
+  const p=data.proposal;
+  if(p){
+    add(right,'strong',p.event+' · '+p.state+' · 제안일 '+p.proposed);
+    add(right,'p','최초 계약 대비 '+p.cumulative+'일 변동 · 대상은 모의 일정에 한정됩니다.','muted');
+  }
+  for(const row of data.decisions)add(right,'p',row.as_of+' · '+row.event+' · '+row.state+' · '+row.reason,'muted');
+  add(right,'h3','모의 알림 · '+data.alerts.length+'건');
+  add(right,'div',data.alerts.join(' / '),'muted');
+  for(const group of data.news){
+    add(right,'h3','모의 뉴스 · '+group.status);
+    add(right,'div','원출처 '+group.origin+' · 전재는 알림에서 제외','muted');
+    for(const story of group.events){
+      const d=add(right,'details','');
+      add(d,'summary',story.published+' · '+story.type+' · '+story.id);
+      add(d,'p',story.text);
+    }
+  }
+}
+
+
+function showCorrections(data,grid){
+  const panel=document.createElement('section');
+  panel.className='contracts';
+  watchView.insertBefore(panel,grid);
+  const head=add(panel,'div','','line');
+  add(head,'h3','장비사 계약 · 실제 공시 판본 대조');
+  button(head,'정정 이력 조회',()=>asOf('2026-12-29'));
+  button(head,'한미반도체 정정 확인',()=>asOf('2026-12-30'));
+  add(panel,'p','검수한 DART 보관본입니다. RSS 수집 건수와 구분합니다. SK하이닉스의 발주로 확인되지 않아 손익과 일정에 반영하지 않습니다.','muted');
+  if(data.review)add(panel,'p','검수 색인 확인 필요 · 수동 검토');
+  else if(!data.items.length)add(panel,'p','조회 기준일에 공개된 보관본이 없습니다.');
+  for(const item of data.items){
+    if(item.review){add(panel,'p',item.name+' · 판본 대조 실패 · 수동 검토 필요');continue;}
+    const last=item.rows.at(-1);
+    const box=add(panel,'details','','chain');
+    add(box,'summary',item.name+' · '+last.buyer+' · 보관 판본 '+item.rows.length+'건 · 계약 종료 '+last.end);
+    add(box,'p',last.title+' · 원문 표의 계약금액 '+last.amount+'원 · 주요 조건 '+last.terms);
+    add(box,'p','정정표의 전후 값을 직전 본문 및 해당 정정 본문과 대조합니다. 개별 납품일과 전체 계약 종료일을 구분합니다.','muted');
+    for(const [i,row] of item.rows.entries()){
+      const entry=add(box,'div','','filing');
+      link(entry,row.published+' · '+(i?'정정':'원공시')+' · '+row.receipt,row.url);
+      if(i){
+        const prev=item.rows[i-1];
+        link(entry,'직전 본문 '+prev.receipt,prev.url);
+        const shift=row.days===0?'변동 없음':Math.abs(row.days)+'일 '+(row.days>0?'연장':'단축');
+        add(entry,'p','계약 종료일 '+prev.end+' → '+row.end+' · '+shift);
+        add(entry,'p','정정 사유 · '+row.reason);
+        if(row.regrouped)add(entry,'aside','개별 납기 항목 구성이 달라 대응 관계는 수동 검토가 필요합니다.');
+        for(const d of row.deliveries)add(entry,'p','표 2 동일 행 · '+d.label+' '+d.old+' → '+d.new+' ('+(d.days>0?'+':'')+d.days+'일)');
+        const change=add(entry,'details','');
+        add(change,'summary','표 2 · 정정 전후 원문과 조건 비교');
+        for(const [label,old,next] of row.changes){
+          add(change,'strong',label);
+          add(change,'p','정정 전　'+old);
+          add(change,'p','정정 후　'+next);
+        }
+        add(change,'p','계약금액(원) '+prev.amount+' → '+row.amount);
+        add(change,'p','주요 조건 '+prev.terms+' → '+row.terms);
+      }else add(entry,'p','계약 종료일 '+row.end);
+      add(entry,'p','본문 표 '+row.table+' · 항목 1, 2, 3, 5, 6, 9 · 문서 '+row.version,'muted');
+    }
+  }
+}
+
+;
+const verification=$('verification');
+let evaluationTicket=0;
+$('verify').onclick=()=>navigate('verify');
+$('day').addEventListener('input',()=>{if(!verification.hidden)showVerification();});
+function verdictState(r){
+  if(r.approved)return '승인';
+  if(!r.summary)return r.note?'판단 보류':'미확인';
+  if(!r.log.length)return '검토 전';
+  const last=r.log[0];
+  if(last.revision!==r.revision||last.state==='승인')return '재검토';
+  return last.state;
+}
+function compareTable(parent,title,rows,inspect){
+  add(parent,'h3',title);
+  const table=add(parent,'table','');
+  const amount=rows[0].group==='손익';
+  const head=add(table,'tr','');
+  const titles=amount?['출처','지표','전망','실제','차이','차이율','상태']:['출처','지표','가정','발언 방향','대조','상태'];
+  for(const item of titles)add(head,'th',item);
+  for(const r of rows){
+    const tr=add(table,'tr','');
+    const select=button(add(tr,'td',''),r.source.broker,()=>inspect(r,tr));
+    select.setAttribute('aria-label',r.source.broker+' '+r.metric+' 대조');
+    add(tr,'td',r.metric);
+    add(tr,'td',amount?formatValue(r.expected):r.expected+'%');
+    add(tr,'td',r.actual?(amount?formatValue(r.actual.value):r.actual.value):'—');
+    if(amount){
+      add(tr,'td',r.diff===null?'—':formatValue(r.diff));
+      add(tr,'td',r.rate===null?'—':r.rate+'%');
+    }else add(tr,'td',r.verdict);
+    add(tr,'td',verdictState(r));
+  }
+}
+function formatValue(number){
+  return Number(number).toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+async function showVerification(focus){
+  const day=$('day').value, ticket=++evaluationTicket;
+  verification.replaceChildren();
+  if(!day)return;
+  try{
+    const data=await fetchData('/verification?day='+day);
+    if(ticket!==evaluationTicket)return;
+    const bar=add(verification,'div','','line');
+    add(bar,'strong','SK하이닉스 · 2024년 3분기 전망 검증');
+    const count=data.rows.filter(r=>r.approved).length;
+    if(count)link(bar,'승인 '+count+'건 · 기업 업데이트 초안 열기','/verification/draft?day='+day);
+    else add(bar,'small','공개 데모에서는 검토 문장만 미리 볼 수 있습니다.');
+    const grid=add(verification,'div','','evaluationGrid');
+    const left=add(grid,'section','');
+    const right=add(grid,'section','');
+    add(left,'h2','사전 전망과 발표 결과');
+    const times=add(left,'div','','times');
+    for(const [d,name] of [['2024-09-25','발표 전'],['2024-10-24','회사 발표'],['2024-11-14','분기보고서']]){
+      button(times,name,()=>asOf(d));
+    }
+    if(!data.rows.length){
+      add(left,'p','기준일까지 공개된 사전 전망 자료가 없습니다.');
+      add(right,'p','공개 전에는 실적과 검토 결과를 표시하지 않습니다.');return;
+    }
+    const firstResult=data.rows.find(r=>r.group==='손익'&&r.actual);
+    add(left,'p',firstResult?'실적 기준 · '+firstResult.actual.source+' · '+firstResult.actual.published:'발표 실적 미확인 · 사전 전망만 표시합니다.','muted');
+    function inspect(row,tr){
+      left.querySelectorAll('tr').forEach(node=>node.classList.toggle('chosen',node===tr));
+      right.replaceChildren();
+      add(right,'h2',row.source.broker+' · '+row.metric);
+      const f=row.source;
+      link(right,'사전 전망 · '+f.published+' · PDF '+f.page+'쪽',f.url);
+      add(right,'p',f.value+' '+f.unit+(row.group==='손익'?' × 10 = '+formatValue(row.expected)+'억 원':''));
+      if(row.actual){
+        const a=row.actual;
+        link(right,a.source+' · '+a.published,a.url);
+        add(right,'blockquote',a.conversion);
+        add(right,'div',a.location,'muted');
+        if(a.source==='DART 연결 분기보고서'){
+          const original=add(right,'details','');
+          add(original,'summary','연결 3개월 원문 셀 보기');
+          original.ontoggle=async()=>{
+            if(!original.open||original.querySelector('.paper'))return;
+            const area=add(original,'div','','paper');
+            try{
+              const evidence=await fetchData('/query',{text:'2024년 3분기 '+row.metric,scope:'연결',day});
+              const match=evidence.facts.find(f=>f.period==='3개월'&&f.sha256===a.sha256&&
+                f.metric===row.metric&&f.eok.replaceAll(',','')===a.value);
+              if(!match)throw Error();
+              area.innerHTML=match.html;
+              const hit=area.querySelector('#hit');
+              if(!hit||hit.textContent.trim()!==match.raw)throw Error();
+              hit.removeAttribute('id');
+              hit.classList.add('verifiedCell');
+            }catch{area.textContent='같은 판본의 원문 위치를 확인할 수 없습니다.';}
+          };
+        }
+      }
+      if(row.note)add(right,'aside',row.note);
+      if(!row.summary){
+        add(right,'p','근거가 부족하거나 서로 달라 초안 승인을 보류합니다.');return;
+      }
+      const form=add(right,'div','','decision');
+      add(form,'h3','출력 문장 검토 · '+verdictState(row));
+      const style=add(form,'select','');
+      style.setAttribute('aria-label','문장 형식');
+      for(const opt of Object.keys(row.options))add(style,'option',opt);
+      if(row.log[0]?.summary===row.options['요약'])style.value='요약';
+      const sentence=add(form,'p',row.options[style.value]);
+      style.onchange=()=>sentence.textContent=row.options[style.value];
+    }
+    compareTable(left,'손익 오차 · 억 원',data.rows.filter(r=>r.group==='손익'),inspect);
+    add(left,'p','차이 = 실제 − 전망. 차이율은 차이를 전망의 절댓값으로 나눠 계산합니다. 연간·누적·별도 수치와 내부 시나리오는 제외합니다.','muted');
+    compareTable(left,'가격·출하량 가정 · 전분기 대비',data.rows.filter(r=>r.group==='가정'),inspect);
+    add(left,'p','지지와 상충은 실적 콜 보도에 나온 방향만 대조한 결과입니다. 변화 폭과 손익 전망의 정확성은 별도로 검토합니다.','muted');
+    const index=Math.max(0,data.rows.findIndex(r=>r.key===focus));
+    inspect(data.rows[index],left.querySelectorAll('table button')[index].closest('tr'));
+  }catch{if(ticket===evaluationTicket)add(verification,'p','검증 자료 조회 실패 · 서버 상태를 확인하세요.');}
+}
+
+;
+const industryView=$('industryView');
+let industryTicket=0;
+$('industry').onclick=()=>navigate('industry');
+$('day').addEventListener('input',()=>{if(!industryView.hidden)loadIndustry();});
+async function loadIndustry(){
+  const id=++industryTicket,day=$('day').value;
+  industryView.replaceChildren();
+  if(!day)return;
+  try{
+    const result=await fetchData('/industry?day='+day);
+    if(id!==industryTicket)return;
+    const head=add(industryView,'div','','line');
+    add(head,'h2','해외 기업과 한국 반도체 수출');
+    const times=add(head,'div','');
+    for(const d of ['2024-09-25','2024-09-26','2024-10-02'])button(times,d,()=>asOf(d));
+    add(industryView,'p','조회일 종료 시점에 사용할 수 있는 원문만 표시합니다. 산업 합계와 개별 기업의 회계분기 매출은 범위가 달라 합산하거나 나누지 않습니다.');
+    const grid=add(industryView,'div','','signals');
+    if(!result.items.length)add(grid,'section','이 기준일에 조회 가능한 검수 지표가 없습니다.');
+    for(const item of result.items){
+      const card=add(grid,'section','');
+      add(card,'span',item.kind);
+      add(card,'h2',item.metric);
+      add(card,'p',item.source);
+      add(card,'strong',item.period);
+      add(card,'b',Number(item.million_usd).toLocaleString('ko-KR')+' 백만 달러');
+      add(card,'div',item.raw+' '+item.unit+' × '+item.factor.toLocaleString('ko-KR'),'muted');
+      add(card,'blockquote',item.quote);
+      link(card,'발표 원문 · '+item.published,item.url);
+      add(card,'p','한국 기준 사용일 · '+item.available,'muted');
+      if(item.kind==='해외 기업 발표'){
+        add(card,'div','미국 현지 발표 시각은 자료에서 확인하지 못해 다음 한국 날짜 종료부터 반영합니다.');
+      }else{
+        add(card,'div','산업 통계의 대상 기간과 정책브리핑 게시일을 구분했습니다. 9월은 3분기 합계에 포함됩니다.');
+      }
+      const details=add(card,'details','');
+      add(details,'summary','원문 위치와 수집 정보');
+      add(details,'p','수치 '+item.locator,'muted');
+      add(details,'p','발표일 '+item.date_locator,'muted');
+      if(item.period_locator)add(details,'p','회계기간 '+item.period_locator,'muted');
+      add(details,'p','수집 '+item.collected+' · SHA-256 '+item.sha256,'muted');
+    }
+    if(result.items.length){
+      const note=add(industryView,'aside','');
+      add(note,'strong','검토 질문 · 내부 규칙');
+      add(note,'div','같은 제품군과 판매 지역에 한정해 가격과 출하량 변화를 따로 확인할 수 있나요?');
+      add(note,'p','기업별 제품 구성과 환율, 수출 통계의 집계 범위가 확인되지 않아 SK하이닉스 손익 추정에는 반영하지 않습니다.','muted');
+    }
+  }catch{if(id===industryTicket)add(industryView,'p','자료를 불러오지 못했습니다.');}
+}
+
+;
+let briefTicket=0;
+$('brief').onclick=()=>navigate('brief');
+$('day').addEventListener('input',()=>{if(!$('briefView').hidden)loadBrief();});
+async function loadBrief(){
+  const ticket=++briefTicket,day=$('day').value,box=$('briefView');
+  box.replaceChildren();
+  if(!day)return;
+  try{
+    const {items,today}=await fetchData('/brief?day='+day);
+    if(ticket!==briefTicket)return;
+    const head=add(box,'div','','line');
+    add(head,'h2','모닝 브리프 · 미검토 '+items.length+'건');
+    const times=add(head,'div','');
+    for(const d of ['2024-09-25','2024-10-24',today])button(times,d,()=>asOf(d));
+    add(box,'p','기준일까지 공개된 선별 자료 중 읽지 않은 판본입니다. 공시로 확인한 일정도 실제 이행 여부는 미확인입니다. 질문과 영향 가정은 내부 검토용입니다.');
+    if(!items.length)add(box,'section','새로 검토할 항목이 없습니다.');
+    for(const kind of ['공시 일정','예상 일정','공개 자료']){
+      const rows=items.filter(i=>i.kind===kind);
+      if(!rows.length)continue;
+      add(box,'h3',kind+(kind==='공개 자료'?' · 국내 사용일 기준':''));
+      for(const i of rows){
+        const card=add(box,'section','');
+        const top=add(card,'div','','line');
+        add(top,'strong',i.when+'　'+i.title);
+        const seen=button(top,'읽음 처리',async()=>{
+          seen.disabled=true;
+          try{
+            await fetchData('/brief/read',{day,version:i.version});
+            if(ticket===briefTicket)loadBrief();
+          }catch{seen.disabled=false;seen.textContent='판본 확인 후 다시 시도';}
+        });
+        add(card,'p',i.driver+'　·　'+i.question);
+        link(card,i.source+' · '+i.published,i.url);
+        const proof=add(card,'details','');
+        add(proof,'summary','근거 문장과 위치');
+        add(proof,'blockquote',i.quote);
+        add(proof,'div',i.locator,'muted');
+      }
+    }
+    add(box,'p','읽음 표시는 이 기기의 모든 조회일에 적용됩니다. 질문의 해결 여부, 일정 승인, 손익 추정에는 영향을 주지 않습니다.','muted');
+  }catch{if(ticket===briefTicket)add(box,'p','브리프를 불러오지 못했습니다.');}
+}
+
+;
+const predictionBox=$('predictionView');
+let predictionTicket=0;
+$('prediction').onclick=()=>navigate('prediction');
+$('day').addEventListener('input',()=>{if(!predictionBox.hidden)loadPrediction();});
+function predNumber(x){
+  return x.toLocaleString('ko-KR',{maximumFractionDigits:1});
+}
+function predTable(parent,headers){
+  const table=add(add(parent,'div','','predScroll'),'table','');
+  const row=add(add(table,'thead',''),'tr','');
+  for(const label of headers)add(row,'th',label);
+  return add(table,'tbody','');
+}
+function predRow(body,values){
+  const row=add(body,'tr','');
+  for(const value of values)add(row,'td',typeof value==='number'?predNumber(value):value);
+  return row;
+}
+function predSources(rows){
+  const box=add(predictionBox,'section','');
+  add(box,'h3','분기별 입력과 원문 · 연결 기준');
+  add(box,'p','4분기 손익은 연간 누적에서 3분기 누적을 뺐습니다. 다른 분기는 공시 3개월 값을 사용합니다. 원문 위치는 해당 절의 표·행·셀을 1부터 센 순서입니다.');
+  for(const r of rows){
+    const item=add(box,'details','');
+    add(item,'summary',r.q+'　'+r.published+'　재고 '+predNumber(r.inventory)+'　매출 '+predNumber(r.sales)+'　영업이익 '+predNumber(r.profit));
+    link(item,'DART 접수 '+r.receipt,r.main);
+    for(const c of Object.values(r.cells)){
+      const section=r.sections[c.section];
+      const line=add(item,'p','');
+      link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,section.url);
+      add(line,'small','　'+c.period+' · '+c.label+' '+c.span+' '+c.raw);
+    }
+    for(const [key,name] of [['sales','매출'],['profit','영업이익']]){
+      if(r[key+'_gap'])add(item,'p',name+' 3개월 공시값과 누적 차감값의 차이 '+r[key+'_gap']+'백만 원 · 원인 미확인');
+    }
+    for(const s of r.sections)add(item,'p',s.collected+' · SHA-256 '+s.sha256,'muted');
+  }
+}
+async function loadPrediction(start='',end=''){
+  const ticket=++predictionTicket,day=$('day').value,box=predictionBox;
+  box.replaceChildren();
+  if(!day)return;
+  try{
+    const data=await fetchData('/prediction?'+new URLSearchParams({day,start,end}));
+    if(ticket!==predictionTicket)return;
+    const head=add(box,'div','','line');
+    add(head,'h2','재고 변동이 다음 분기 손익 예측에 도움이 됐나요?');
+    button(head,'2025년 4분기까지 조회',()=>asOf('2026-03-17'));
+    add(box,'p','SK하이닉스 · DART 최초 정기보고서 기준 · 단위 백만 원 · 내부 모형의 과거 시점 재현');
+    const {tests,metrics,history}=data;
+    if(!tests.length){
+      add(box,'section','공개된 학습·평가 표본이 부족합니다.');
+      predSources(history);
+      return;
+    }
+    const filters=add(box,'div','','predFilters');
+    const selections=['시작 분기','종료 분기'].map((label,i)=>{
+      const wrap=add(filters,'label',label+' ');
+      const select=add(wrap,'select','');
+      for(const row of history.slice(8))add(select,'option',row.q).value=row.q;
+      select.value=tests[i?tests.length-1:0].q;
+      return select;
+    });
+    const msg=add(filters,'div','');
+    button(filters,'기간 적용',()=>{
+      const [a,b]=selections.map(x=>x.value);
+      if(a>b){msg.textContent='시작 분기를 확인하세요.';return;}
+      loadPrediction(a,b);
+    });
+    add(filters,'strong',tests[0].q+' – '+tests.at(-1).q+' · 동일 표본 '+tests.length+'개 분기');
+    if(data.small)add(box,'aside','표본 부족 · 내부 주의 기준 '+data.minimum+'개 분기 미만입니다. 이 기간의 개선을 일반화할 수 없습니다.');
+    const card=add(box,'section','');
+    const scores=predTable(card,['다음 분기','오차','재고 제외','재고 포함','차이 (제외 − 포함)','판정']);
+    const pairs=[['sales','매출'],['profit','영업이익']];
+    for(const [key,label] of pairs){
+      const s=metrics[key];
+      for(const metric of ['mae','rmse']){
+        const gain=s.gain[metric];
+        const row=predRow(scores,[label,metric.toUpperCase(),s.base[metric],s.extra[metric],gain,gain>0?'개선':gain<0?'악화':'동일']);
+        row.lastChild.className=gain>0?'better':gain<0?'worse':'';
+      }
+    }
+    add(card,'p','MAE는 절대오차 평균, RMSE는 제곱오차 평균의 제곱근입니다. 표시값만 반올림했습니다.','muted');
+    const method=add(card,'details','');
+    add(method,'summary','학습 시점과 계산식');
+    add(method,'p','전 분기 보고서 접수일 종료 시점에 다음 분기를 추정합니다. 대상 분기가 이미 진행 중일 수 있습니다. 잠정 발표, 사후 정정과 당시의 증권사 전망은 입력하지 않습니다.');
+    add(method,'p','기준값 = 직전 실적 + 학습 구간의 평균 실적 증감액. 재고 포함값 = 기준값 + 기울기 × (직전 분기 재고 증감액 − 학습 평균 재고 증감액). 기울기는 재고 증감액과 다음 분기 실적 증감액 사이의 단순 선형회귀로 구합니다.');
+    add(method,'p','2021Q2 재고 증감과 2021Q3 손익 증감부터 시작해 당시 결과까지 공개된 쌍을 최소 6개 사용합니다. 매번 과거 전체로 다시 학습합니다. 기간 선택은 채점 대상만 바꿉니다.');
+    const detail=add(box,'section','');
+    add(detail,'h3','분기별 예측과 실제 결과');
+    const table=predTable(detail,['대상','예측 기준일','학습 수','재고 증감','항목','재고 제외','재고 포함','실제','결과 공시','기울기','학습 재고 증감 평균']);
+    for(const test of tests)for(const [key,label] of pairs){
+      const v=test[key];
+      predRow(table,[test.q,test.asof,test.n,test.delta,label,v.base,v.extra,v.actual,test.published,v.slope.toFixed(5),v.center]);
+    }
+    predSources(history);
+  }catch{if(ticket===predictionTicket)add(box,'section','검수 자료와 평가 기간을 확인하세요.');}
+}
+
+;
+const marketView=$('marketView');
+let marketTicket=0;
+$('market').onclick=()=>navigate('market');
+$('day').addEventListener('input',()=>{if(!marketView.hidden)loadMarket();});
+function marketRate(v){return v.toFixed(3);}
+function marketTable(box,entries){
+  const body=predTable(box,['거래일','시작 종가일','종료 종가일','SK하이닉스 (원)','KOSPI (pt)','종목 %','시장 %','초과 %p']);
+  for(const [h,r] of Object.entries(entries)){
+    if(!r){predRow(body,[h,'관측 기간 미도래']);continue;}
+    predRow(body,[h,r.start,r.finish,...[0,1].map(i=>r.opening[i]+' → '+r.closing[i]),marketRate(r.stock),marketRate(r.index),marketRate(r.excess)]);
+  }
+}
+function marketEvent(box,r){
+  box.replaceChildren();
+  const card=add(box,'section','');
+  add(card,'h3',r.q+' · '+r.published+' '+r.filing.clock+' KST　'+(r.after?'정규장 마감 이후':'정규장 마감 전'));
+  add(card,'p','정규장 종료 '+r.close+' · 첫 반응 거래일 '+(r.first||'아직 도래하지 않음')+' · 전 분기 대비 재고 증감 '+(r.delta===null?'미확인':predNumber(r.delta)+'백만 원'));
+  for(const e of [r.filing,...r.peers]){
+    const line=add(card,'div','','eventLink');
+    link(line,e.clock+' '+e.title,'https://dart.fss.or.kr/dsaf001/main.do?rcpNo='+e.receipt);
+    link(line,'DART 시각 · 목록 '+e.row+'행',e.url);
+  }
+  if(r.peers.length)add(card,'aside','동일 발행사 당일 다른 공시 '+r.peers.length+'건 · 개별 사건의 효과를 분리할 수 없습니다.');
+  else add(card,'p','같은 날 DART 유가증권 목록의 다른 자사 공시는 확인되지 않았습니다. 뉴스와 거시 사건은 조사 범위 밖입니다.','muted');
+  add(card,'h3','관측한 주가 반응');
+  marketTable(card,r.reaction);
+  add(card,'p','공개 직전 정규장 종가부터 측정합니다. 장중 공시는 당일 공개 전 움직임도 포함합니다.','muted');
+  const next=add(card,'details','');
+  add(next,'summary','예측 검증에 쓰인 별도 수익률 · 첫 반응 거래일 종가 이후');
+  marketTable(next,r.forward);
+}
+async function loadMarket(){
+  const box=marketView,day=$('day').value,ticket=++marketTicket;
+  box.replaceChildren();
+  if(!day)return;
+  try{
+    const data=await fetchData('/market?day='+day);
+    if(ticket!==marketTicket)return;
+    const top=add(box,'div','','line');
+    add(top,'h2','정기보고서 공개와 주가 반응');
+    const times=add(top,'div','');
+    button(times,'같은 날 공시 사례',()=>asOf('2022-07-01'));
+    button(times,'전체 평가',()=>asOf('2026-07-01'));
+    add(box,'p','SK하이닉스 · KRX 정규장 · 종목 가격수익률에서 KOSPI 수익률을 뺀 값입니다. 배당 포함 총수익률과 인과효과는 추정하지 않습니다.');
+    if(!data.observations.length){add(box,'section','해당 기준일까지 조사 범위의 공시가 없습니다.');return;}
+    const nav=add(box,'label','정기보고서 선택　');
+    const select=add(nav,'select','');
+    const rows=data.observations.slice().reverse();
+    for(const [i,r] of rows.entries())add(select,'option',r.q+' · '+r.published+' '+r.filing.clock+(r.peers.length?' · 다른 공시 있음':'')).value=i;
+    if(day==='2022-07-01')select.value=rows.findIndex(r=>r.q==='2021Q4');
+    const panel=add(box,'div','');
+    select.onchange=()=>marketEvent(panel,rows[select.value]);
+    select.onchange();
+    const study=add(box,'section','');
+    add(study,'h3','재고 증감으로 이후 초과수익률을 예측할 수 있었나요?');
+    add(study,'p','선택한 공시와 별개로 조회일까지 결과가 나온 전체 표본을 평가합니다. 첫 반응 거래일 종가부터 다음 1·5·20·60거래일을 측정합니다.');
+    add(study,'aside','표본 부족 · 기간별 오차 단위는 %p입니다. 양수 차이는 개선, 음수 차이는 악화입니다.');
+    const scores=predTable(study,['거래일','평가 수','평가 대상','MAE 제외','MAE 포함','차이','RMSE 제외','RMSE 포함','차이']);
+    for(const [h,{folds,metrics}] of Object.entries(data.models)){
+      if(!metrics){predRow(scores,[h,0,'평가 보류']);continue;}
+      predRow(scores,[h,folds.length,folds[0].q+' – '+folds.at(-1).q,...['mae','rmse'].flatMap(k=>['base','extra','gain'].map(m=>marketRate(metrics[m][k])))]);
+      const verdict=v=>v<0?'악화':v>0?'개선':'동일';
+      add(study,'p',h+'거래일 · MAE '+verdict(metrics.gain.mae)+' / RMSE '+verdict(metrics.gain.rmse));
+      const det=add(study,'details','');
+      add(det,'summary',h+'거래일 · 순차 검증 기록');
+      const detail=predTable(det,['공시','예측 기준','마지막 학습 결과','학습 수','제외','포함','실제','결과일']);
+      for(const f of folds)predRow(detail,[f.q,f.origin,f.last,f.n,marketRate(f.base),marketRate(f.extra),marketRate(f.actual),f.finish]);
+    }
+    add(study,'p','첫 반응 거래일 이전에 결과가 나온 과거 공시 최소 6건으로 기간별 재학습합니다. 과거 평균과 재고 증감액을 추가한 선형회귀를 동일 표본에서 비교합니다. 재고 원문은 지표 예측력의 분기별 입력에서 확인할 수 있습니다.');
+    const src=add(study,'details','');
+    add(src,'summary','시세와 장 마감 기준');
+    add(src,'p','네이버 일봉의 날짜별 다섯 번째 필드입니다. pykrx의 수정주가 경로와 같은 차트 계열을 사용합니다. 조정 계수와 당시 제공 판본은 별도로 확인하지 못했습니다.');
+    for(const [label,meta] of [['종목',data.stock],['지수',data.market]]){
+      link(src,label+' 시세',meta.url);
+      add(src,'p',meta.fetched+' · SHA-256 '+meta.sha256,'muted');
+    }
+    link(src,'pykrx 시세 처리 코드','https://github.com/sharebook-kr/pykrx/blob/master/pykrx/stock/stock_api.py');
+    add(src,'br','');
+    link(src,'KRX 정규장 및 2024-11-14 수능일 종료 시각',data.notice);
+  }catch{if(ticket===marketTicket)add(box,'section','공시 시각과 시세 판본 확인이 필요합니다.');}
+}
+
+;
+const investBox=$('investmentView');
+let investTicket=0;
+$('investment').onclick=()=>navigate('investment');
+$('day').addEventListener('input',()=>{if(!investBox.hidden)loadInvestment();});
+const investLabels={
+  capex:'순투자액 (백만 원)',paid:'투자 집행 (T+분기)',ready:'사용 가능·상각 개시 (T+분기)',
+  production:'양산·판매 개시 (T+분기)',life:'내용연수 (분기)',price:'판매단가 (원/개)',
+  quantity:'분기 판매량 (개)',costs:'분기 현금영업비용 (백만 원)',working:'매출 대비 운전자본 (%)',
+  tax:'가정 세율 (%)',discount:'연 할인율 (%)'
+};
+function drawCashflows(box,details){
+  const {result,prior,before,delta}=details;
+  add(box,'h3','모의 투자로 인한 기업가치 증감 · 백만 원');
+  const summary=predTable(box,['비교 기준','기준 현재가치','검토안 현재가치','차이']);
+  predRow(summary,[prior?'승인안 #'+prior:'투자 없음',amount(before),amount(result.npv),amount(delta)]);
+  const grid=predTable(box,['분기','집행','순장부가','매출','상각','영업이익','현금세금','운전자본 투입','회수','FCFF','현재가치']);
+  for(const r of result.rows)predRow(grid,['T+'+r.t,...['spend','book','sales','dep','ebit','tax','invested','recovery','flow','pv'].map(k=>amount(r[k]))]);
+  const detail=add(box,'details','');
+  add(detail,'summary','반올림 전 수치와 입력값');
+  add(detail,'pre',JSON.stringify({case:details.case,result},null,2));
+  add(box,'p','산식 '+result.formula+' · 원 단위 단가 × 수량 ÷ 1,000,000으로 매출을 계산합니다. 반올림 전 금액으로 합산합니다.','muted');
+}
+async function loadInvestment(){
+  const ticket=++investTicket,box=investBox,day=$('day').value;
+  box.replaceChildren();
+  if(!day)return;
+  try{
+    const {source,history}=await fetchData('/investment?day='+day);
+    if(ticket!==investTicket)return;
+    const header=add(box,'div','','line');
+    add(header,'h2','장비 투자와 현금흐름');
+    add(header,'strong','내부 모의 가정 · 손익 시나리오와 별도');
+    if(!source){add(box,'section','기준일에 확인 가능한 장비 계약 원문이 없습니다.');return;}
+    const evidence=add(box,'aside','');
+    link(evidence,'한미반도체 공급계약 · '+source.published+' · '+source.locator,source.url);
+    add(evidence,'p','공시 계약금액 '+source.gross+'원은 부가세 포함입니다. SK하이닉스의 순투자액, 실제 지급일과 양산일은 미확인입니다. 아래 금액에 자동 반영하지 않습니다.');
+    const card=add(box,'section','');
+    add(card,'h3','증분 가정 · T+0은 조회 시점, 이후 분기 단위');
+    add(card,'p','투자 없음과 비교합니다. 투자 집행 → 사용 가능 → 양산 순으로 입력하세요. 현금영업비용에 투자액·상각비·세금은 제외합니다.');
+    const grid=add(card,'div','','investFields');
+    const fields={},previous=history[0]?.details.case;
+    let revision=0;
+    for(const [key,label] of Object.entries(investLabels)){
+      const field=add(add(grid,'label',label),'input','');
+      fields[key]=field;
+      field.type='number';field.min=key==='life'?1:0;
+      field.step=['paid','ready','production','life','quantity'].includes(key)?1:0.0001;
+      field.required=true;
+      field.value=previous?.[key]??'';
+      field.oninput=()=>{revision++;result.replaceChildren();};
+    }
+    const method=add(card,'details','');
+    add(method,'summary','모형 가정과 계산식');
+    add(method,'p','일시 집행 후 사용 가능 분기부터 정액 상각합니다. 양산 전 매출과 현금영업비용은 0으로 둡니다. 양산 후에는 단가·수량·현금영업비용을 고정합니다. 내용연수 마지막 분기에 영업을 마치고 운전자본 전액을 회수합니다. 잔존가치와 이후 영업가치는 0으로 가정합니다.');
+    add(method,'p','영업이익 = 매출 − 현금영업비용 − 상각비. 현금세금 = 양수 영업이익 × 가정 세율. 결손금 이월과 세액공제는 제외합니다. 필요 운전자본 = 매출 × 입력 비율.');
+    add(method,'p','FCFF = 영업이익 − 현금세금 + 상각비 − 투자액 − 운전자본 증가 + 종료 시 회수액. 현재가치는 각 분기 FCFF를 (1 + 연 할인율)^(경과 분기 ÷ 4)로 나눈 합계입니다. 기업 전체 가치와 목표주가는 계산하지 않습니다.');
+    button(card,'현금흐름 계산',async()=>{
+      const run=++revision,params={day};
+      result.replaceChildren();
+      for(const [key,f] of Object.entries(fields)){
+        if(!f.reportValidity())return;
+        params[key]=f.value;
+      }
+      try{
+        const {details,preview}=await fetchData('/investment/preview',params);
+        if(run!==revision||ticket!==investTicket)return;
+        if(details.prior!==(history[0]?.id??null)){add(result,'p','직전 승인안이 변경됐습니다. 탭을 다시 여세요.');return;}
+        if(previous){
+          const list=add(result,'div','');
+          add(list,'h3','직전 승인안과 달라진 입력');
+          const changed=Object.keys(fields).filter(k=>Number(previous[k])!==Number(params[k]));
+          if(!changed.length)add(list,'p','변경 없음');
+          for(const k of changed)add(list,'p',investLabels[k]+'　'+previous[k]+' → '+params[k]);
+        }
+        drawCashflows(result,details);
+      }catch{if(run===revision)add(result,'p','순투자액은 양수, 집행·사용 가능·양산은 0~40분기, 내용연수는 1~80분기입니다. 양산은 상각 종료 이전에 시작해야 합니다. 비율과 일정을 확인하세요.');}
+    });
+    const result=add(card,'div','','investmentResult');
+  }catch{if(ticket===investTicket)add(box,'section','계약 원문과 승인 이력을 확인하세요.');}
+}
+
+;
+const sectorsView=$('sectorsView');
+let sectorTicket=0;
+$('sectors').onclick=()=>navigate('sectors');
+$('day').addEventListener('input',()=>{if(!sectorsView.hidden)loadSectors();});
+function sectorProof(card,firm){
+  const details=add(card,'details','');
+  add(details,'summary','공시 원문과 시세 근거');
+  for(const doc of [firm.prior,firm.current]){
+    add(details,'h4',doc.q+' · '+doc.published);
+    for(const key of ['sales','profit','inventory']){
+      const c=doc.cells[key],section=doc.sections[c.section];
+      const line=add(details,'p','');
+      link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,section.url);
+      add(line,'small','　'+c.label+' · '+c.span+' '+c.raw+'백만 원');
+    }
+  }
+  for(const event of firm.events){
+    const line=add(details,'p','');
+    link(line,event.clock+' '+event.title+' · 목록 '+event.row+'행',event.url);
+  }
+  link(details,'종목 일봉',firm.stock.url);
+  link(details,'KOSPI 일봉',firm.index.url);
+  marketTable(details,firm.reactions);
+}
+function sectorQuestion(card,firm){
+  const box=add(card,'div','','sectorQuestion');
+  let index=0;
+  function show(){
+    box.replaceChildren();
+    const rule=firm.rules[index];
+    if(rule){
+      add(box,'b',rule.variable+' · 검토 질문');
+      add(box,'p',rule.question);
+      add(box,'p',rule.why,'muted');
+      add(box,'p','다음 확인 자료 · '+rule.next);
+      button(box,'답변 확인 · 다음 질문',()=>{index++;show();});
+    }else add(box,'p','이 업종의 준비된 질문을 모두 확인했습니다.');
+    if(index)button(box,'처음부터 보기',()=>{index=0;show();});
+  }
+  show();
+}
+function showSectorGroup(box,g){
+  box.replaceChildren();
+  const score=add(box,'section','');
+  add(score,'h3',g.origin+' → '+g.q+'　·　공통 예측 기준일 '+g.asof+'　·　정기공시 '+g.published);
+  add(score,'p','직전 분기 3개월 실적을 그대로 유지하는 내부 기준 모형입니다. 당시 증권사 전망과 구분합니다. 오차는 실제 − 추정, 절대오차율은 오차 절댓값 ÷ 실제 절댓값입니다.');
+  const table=predTable(score,['기업','연결 · 백만 원','한 분기 전 추정','공시 실제','오차','절대오차율']);
+  for(const firm of g.firms){
+    for(const [k,label] of [['sales','매출'],['profit','영업이익']]){
+      const m=firm.metrics[k];
+      predRow(table,[firm.name,label,m.previous,m.actual,m.error,m.ape===null?'산출 불가':m.ape.toFixed(2)+'%']);
+    }
+  }
+  const market=add(box,'section','');
+  add(market,'h3','공시 반응 · KOSPI 대비 초과수익률 (%p)');
+  add(market,'p','공개 직전 종가와 종료 종가의 날짜가 모두 같은 경우만 나란히 표시합니다. 장중 공개는 당일 앞선 움직임도 포함합니다. 개별 시세는 기업별 근거에서 확인할 수 있습니다.');
+  const rates=predTable(market,['거래일','측정 구간',...g.firms.map(f=>f.name)]);
+  for(const [h,match] of Object.entries(g.aligned)){
+    const rows=g.firms.map(f=>f.reactions[h]);
+    if(match)predRow(rates,[h,rows[0].start+' ~ '+rows[0].finish,...rows.map(r=>marketRate(r.excess))]);
+    else predRow(rates,[h,rows.some(r=>!r)?'관측 기간 미도래':'장 마감 전후가 달라 비교 보류','—','—']);
+  }
+  add(market,'p','시세는 네이버 차트 일봉입니다. 조정 계수와 당시 제공 판본은 미확인입니다. 실적 예측 정확도와 주가 반응은 별도로 해석하세요.','muted');
+  const panels=add(box,'div','','sectorPanels');
+  for(const firm of g.firms){
+    const card=add(panels,'section','');
+    add(card,'h3',firm.name+' · '+firm.sector);
+    add(card,'p','공개 '+firm.clock+' / 마감 '+firm.close+' KST · 같은 날 다른 자사 공시 '+(firm.events.length-1)+'건');
+    const inv=firm.metrics.inventory;
+    add(card,'p','연결 재고자산 '+predNumber(inv.previous)+' → '+predNumber(inv.actual)+'백만 원');
+    sectorQuestion(card,firm);
+    sectorProof(card,firm);
+  }
+  add(box,'p','질문은 업종별 내부 규칙 초안입니다. 답변 확인 상태는 분기를 바꾸거나 화면을 떠나면 초기화됩니다.','muted');
+}
+async function loadSectors(){
+  const box=sectorsView,id=++sectorTicket,day=$('day').value;
+  box.replaceChildren();
+  if(!day)return;
+  try{
+    const {groups}=await fetchData('/sectors?day='+day);
+    if(id!==sectorTicket)return;
+    const head=add(box,'div','','line');
+    add(head,'h2','반도체와 자동차 · 동일 시점 비교');
+    button(head,'전체 사례 조회',()=>asOf('2026-07-01'));
+    if(!groups.length){add(box,'section','기준일에 두 기업의 비교 가능한 공시 쌍이 없습니다.');return;}
+    const wrap=add(box,'label','공통 평가 분기　');
+    const select=add(wrap,'select','');
+    for(const g of groups)add(select,'option',g.q).value=g.q;
+    select.value=groups.at(-1).q;
+    const panel=add(box,'div','');
+    select.onchange=()=>showSectorGroup(panel,groups.find(g=>g.q===select.value));
+    select.onchange();
+  }catch{if(id===sectorTicket)add(box,'p','업종 비교 자료를 확인할 수 없습니다.');}
+}

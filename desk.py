@@ -1,0 +1,429 @@
+"""Browser adapters for the selected pure Python functions exported by build_pages."""
+import json
+import re
+from calendar import monthrange
+from datetime import date
+from decimal import Decimal as D
+from types import SimpleNamespace as NS
+from math import sqrt
+from statistics import mean
+
+def visible(rows, day):
+    return [r for r in rows if r["published"] <= day.isoformat()]
+
+reports = NS(visible=lambda day: visible(data["reports"],day))
+relations = NS(visible=lambda day: {k:r for k,r in data["contracts"].items() if r["published"]<=day.isoformat()})
+
+def related(q,day):
+    if q["metric"]!="출하" or q["scope"]!="연결" or q["end"] not in (None,"2024-09-30"):
+        return []
+    return visible(data["quotes"].get(q["product"] or "all",[]),day)
+
+ir_history = NS(related=related)
+
+def lookup(q,day):
+    if not (q["forecast_only"] or q["unsupported"] or q["ambiguous"]) and q["scope"]=="연결" and q["end"]=="2024-09-30" and q["preferred"]=="3개월":
+        row=data["release"].get(q["metric"])
+        if row and row["published"]<=day.isoformat():
+            return row
+
+release = NS(lookup=lookup)
+db=None
+
+def search(db,q,day):
+    if q["ambiguous"] or q["unsupported"] or q.get("inventory_unmatched") or q.get("forecast_only"):
+        return []
+    return [r for r in visible(data["facts"],day) if r["metric"]==q["metric"] and r["scope"]==q["scope"] and (not q["end"] or r["end"]==q["end"])]
+
+def connect(row):
+    return row
+
+def number(raw,lo,hi,places):
+    n=D(str(raw))
+    if not n.is_finite() or not lo<=n<=hi or n.normalize().as_tuple().exponent < -places:
+        raise ValueError("입력 범위 및 소수 자릿수를 확인하세요.")
+    return n if places else int(n)
+
+def Scenario(day,**values):
+    return NS(day=day,**{k:number(values.get(k,0),*limits) for k,limits in ranges.items()})
+
+def run_browser(path,payload):
+    params=json.loads(payload)
+    day=date.fromisoformat(params.pop("day"))
+    if path=="/query":
+        answers=NS(**{**defaults,**params.get("answers",{})})
+        return query(NS(day=day,scope=params.get("scope","연결"),text=params["text"],answers=answers))
+    if path=="/scenario":
+        if not visible([data["base"]["ds"]],day):
+            return {"available":False}
+        return dict(available=True,**calculate(data["base"]["ds"],data["base"]["previous"],Scenario(day,**params)))
+    if path=="/prediction":
+        return evaluate(visible(data["quarters"],day),params.get("start"),params.get("end"))
+    if path=="/investment/preview":
+        values={k:number(params[k],*limits) for k,limits in cap_ranges.items()}
+        case=NS(**values)
+        validate_schedule(case)
+        result=simulate(case)
+        return dict(details=dict(result=result,prior=None,before=0,delta=result["npv"],case=params))
+    raise ValueError("미지원 요청")
+
+def dispatch(path,payload):
+    try:
+        return json.dumps(run_browser(path,payload),default=lambda v:vars(v) if isinstance(v,NS) else str(v),ensure_ascii=False)
+    except (ValueError, ArithmeticError) as exc:
+        return json.dumps({"detail":str(exc)})
+
+
+def periods(text):
+    """Read compact fiscal labels before looking for standalone quarter digits."""
+    raw = text.lower()
+    years = []
+    quarters = []
+
+    def pair(m):
+        year = m.group('prefix') or m.group('suffix')
+        years.append(int(year) if len(year) == 4 else 2000 + int(year))
+        quarters.append(int(m.group('q') or m.group('number')))
+        return ' '
+    raw = re.sub('(?<!\\d)(?:(?P<prefix>(?:20)?\\d\\d)년?\\s*q(?P<q>[1-4])|(?P<number>[1-4])q\\s*(?P<suffix>(?:20)?\\d\\d))(?!\\d)', pair, raw)
+    years.extend((int(y) for y in re.findall('(?<!\\d)(20\\d\\d)(?!\\d)', raw)))
+    raw = re.sub('(?<!\\d)20\\d\\d(?!\\d)', ' ', raw)
+    years.extend((2000 + int(y) for y in re.findall('(?<!\\d)(\\d\\d)년', raw)))
+    for a, b in re.findall('(?<!\\d)([1-4])\\s*(?:분기|q)|q\\s*([1-4])(?!\\d)', raw):
+        quarters.append(int(a or b))
+    return (years, quarters)
+
+def interpret(text, day, scope):
+    s = re.sub('\\s+', '', text.lower())
+    has = lambda pattern: bool(re.search(pattern, s))
+    products = [name for name, pattern in (('DRAM', 'dram|디램|d램'), ('NAND', 'nand|낸드'), ('HBM', 'hbm')) if has(pattern)]
+    product = products[0] if len(products) == 1 else None
+    stock = has('재고|인벤토리|inventory')
+    metrics = [name for name, pattern in {'재고': '재고|인벤토리|inventory', '매출': '매출(?!원가)|외형|revenue|sales', '매출원가': '매출원가|cogs', '판관비': '판관비|판매비와관리비', '영업이익': '영업이익|영업손익|operatingprofit'}.items() if has(pattern)]
+    metric = metrics[0] if len(metrics) == 1 else '미등록'
+    if not metrics:
+        if has('장비|반입|본더') and has('납기|일정|반입|지연|발주'):
+            metric = '장비'
+        elif has('수주|물량.*확보|확보.*물량|확정주문|예약물량'):
+            metric = '수주'
+        elif has('주문|발주|오더'):
+            metric = '주문'
+        elif has('출하|양산|인증'):
+            metric = '출하'
+    qualitative = metric in ('장비', '주문', '수주', '출하')
+    sales = metric == '매출'
+    years, quarters = periods(text)
+    year = years[0] if years else None
+    offset = 1 if has('내년|차년|다음해|익년') else -1 if has('작년|지난해|전년') else 0
+    y = year or day.year + offset
+    k = quarters[0] if quarters else None
+    if not k and has('이번분기|직전분기|지난분기'):
+        k = (day.month - 1) // 3 + 1 - int(has('직전|지난'))
+        if not k:
+            y, k = (y - 1, 4)
+    ambiguous = sales and has('내년|차년|다음해|익년') and has('전년|지난해|작년|전기')
+    unsupported = len(metrics) > 1 or has('총이익|원가율|증가율|비율|이익률|회전율|삼성|전분기|상반기|하반기') or (not qualitative and bool(products)) or (len(products) > 1)
+    conflict = ''
+    if has('현대차|현대자동차|기아차|한미반도체|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사'):
+        conflict = '다른 기업이 언급됐습니다. SK하이닉스 지표만 따로 조회해 주세요.'
+    elif has('연결') and has('별도|개별'):
+        conflict = '연결과 별도 중 어느 범위를 조회할까요?'
+    elif has('누적|누계') and has('3개월|당분기'):
+        conflict = '3개월과 누적 중 어느 기간을 조회할까요?'
+    elif len(quarters) > 1 or len(set(years)) > 1 or (year and has('내년|차년|올해|작년|익년')):
+        conflict = '조회할 연도와 분기를 하나만 지정해 주세요.'
+    elif has('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치'):
+        conflict = '요청한 세부 지표나 기간의 직접 근거가 없습니다. 조회 대상을 구체화해 주세요.'
+    unsupported = unsupported or bool(conflict)
+    if has('별도|개별|연결'):
+        scope = '별도' if has('별도|개별') else '연결'
+    month = k * 3 if k else 12
+    end = f'{y}-{month:02}-{monthrange(y, month)[1]}'
+    if stock and (not (year or k or offset or has('올해|금년'))):
+        end = None
+    label = f"{y}년 {(str(k) + '분기' if k else '연간')}" if end else '공개 이력'
+    owner = '고객사' if has('고객|거래처') else '자사' if has('자사|당사|우리회사') else ''
+    unit = '수량' if has('수량|물량|개수') else '금액' if has('금액|장부가|장부금액') else ''
+    if has('고객|거래처') and has('자사|당사|우리회사'):
+        owner = ''
+    if has('수량|물량|개수') and has('금액|장부가|장부금액'):
+        unit = ''
+    if qualitative and (not (year or k or offset or has('올해|금년'))):
+        end, label = (None, '기간 미확인')
+    if metric == '미등록':
+        label = '기간 미확인'
+    forecast_only = metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정|[1-4]q(?:20)?\\d{2}e|q[1-4]e|forecast|estimate')
+    direction = re.search('증가|늘었|늘어|늘고|쌓였|쌓이|확대|상승|감소|줄었|줄어|줄고|축소|하락', s)
+    rising = bool(stock and direction and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
+    return dict(metric=metric, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
+
+def recommend(q, answers, facts):
+
+    def ask(rule, hypothesis, question, reason, choices=None):
+        return dict(rule=rule, hypothesis=hypothesis, question=question, reason=reason, choices=choices or {})
+    if q['unsupported'] or q['metric'] == '미등록':
+        return ask('U1', '해석 보류', q.get('conflict') or '확인할 전사 지표와 기간을 알려주시겠어요?', '매출, 매출원가, 판관비, 영업이익 또는 재고 장부금액을 조회합니다. 다른 지표로 대체하지 않습니다.')
+    if q['ambiguous']:
+        if not answers.base:
+            return ask('P1', '매출 비교 기준 미정', '올해 추정치와 전년 확정치 중 어느 매출과 비교하셨나요?', '비교 시점에 따라 기준 금액이 달라집니다. 숫자는 저장하지 않습니다.', {'base': ['올해 추정치', '전년 확정치']})
+        return ask('P2', answers.base + ' 기준 · 금액 미확인', '해당 기준의 공개 출처와 연결 범위를 알려주시겠어요?', '연간 기준 자료가 없습니다. 모의 답변은 회사 가이던스로 기록하지 않습니다.')
+    if q.get('forecast_only'):
+        return ask('F1', '증권사 전망과 회사 발표 구분', '전망의 작성 시점과 적용 가정은 무엇인가요?', '추정치 요청에는 기준일 이전의 검수된 증권사 전망만 조회합니다.')
+    if q['metric'] in ('주문', '수주', '출하', '장비'):
+        return None
+    if q['metric'] != '재고' and (not facts):
+        return ask('S0', q['metric'] + ' 미확인', '해당 기간의 공개 실적 자료가 있나요?', '기준일에 조회 가능한 해당 기간·범위의 근거가 없습니다.')
+    if q['metric'] == '매출원가':
+        return ask('C1', '제조원가와 재고평가 효과 구분', '재고 평가손익을 제외한 제조원가율은 어떻게 변했나요?', '매출원가 합계만으로 수율과 평가 효과를 구분할 수 없습니다.')
+    if q['metric'] == '판관비':
+        return ask('C2', '반복 지출 여부 확인', '판관비 중 이번 분기에만 반영된 항목이 있나요?', '비용의 반복 여부에 따라 다음 분기 추정 기준이 달라집니다.')
+    if q['metric'] == '영업이익':
+        return ask('C3', '이익의 지속 가능성 검증', '영업이익에서 일회성 비용이나 환입의 영향을 구분할 수 있나요?', '보고된 영업이익만으로는 반복 가능한 이익을 판단할 수 없습니다.')
+    if q['metric'] == '매출':
+        return ask('S1', '가격 효과와 출하 효과 구분', '같은 제품 기준으로 판매단가와 출하량이 각각 얼마나 기여했나요?', '포괄손익계산서의 매출 합계만으로는 가격과 물량 효과를 분리할 수 없습니다.')
+    owner, unit = (answers.owner or q['owner'], answers.unit or q['unit'])
+    hypothesis = '재고 증가 원인 구분' if q['rising'] else '재고 정상화와 수요 회복의 관계 확인'
+    context = '공시에는 자사 장부금액이 표시됩니다. ' if facts else '조회 가능한 재고 주석이 없습니다. '
+    if owner == '고객사' or unit == '수량':
+        context = '자사 장부금액으로 고객사 재고나 수량을 확인할 수 없습니다. '
+    choices = {}
+    prompts = []
+    if not owner:
+        choices['owner'] = ['자사', '고객사']
+        prompts.append('자사와 고객사 중 어느 쪽')
+    if not unit:
+        choices['unit'] = ['금액', '수량']
+        prompts.append('금액과 수량 중 어느 기준')
+    if choices:
+        return ask('I1', hypothesis, '말씀하신 재고는 ' + ', '.join(prompts) + '인가요?', context + '발언의 대상과 측정 기준을 먼저 확인합니다.', choices)
+    qty = unit == '수량'
+    if q['rising']:
+        causes = ['생산 확대', '출하 둔화'] if qty else ['수량 증가', '단가 상승']
+        prompt = ' 재고 수량이 늘어난 원인은 생산 확대와 출하 둔화 중 어느 쪽인가요?' if qty else ' 재고 금액 증가에서 수량 증가와 단가 상승의 영향을 구분할 수 있나요?'
+        if answers.cause in causes:
+            follow = {'생산 확대': '증산분에 대응하는 확정 주문이 있나요?', '출하 둔화': '출하 지연과 주문 취소를 구분할 수 있나요?', '수량 증가': '생산과 출하 중 어느 쪽이 더 크게 변했나요?', '단가 상승': '동일 제품의 단가 상승과 고가 제품 비중 변화를 구분할 수 있나요?'}
+            return ask('I7', owner + ' · ' + answers.cause + ' (모의 답변)', follow[answers.cause], context + '증가 요인에 대한 추가 검증이 필요합니다.')
+        return ask('I6', hypothesis, owner + prompt, context + '금액 증가를 수량 증가로 단정하지 않습니다.', {'cause': causes})
+    causes = ['출하 증가', '감산'] if qty else ['수량 감소', '평가 변동']
+    if answers.cause in causes:
+        follow = {'출하 증가': '최종 판매도 함께 늘었나요?', '감산': '가동률 회복 일정이 공개됐나요?', '수량 감소': '출하 증가와 감산 중 어느 쪽의 영향이 컸나요?', '평가 변동': '평가손실충당금 변동 중 환입 효과는 얼마인가요?'}
+        return ask('I4', owner + ' · ' + answers.cause + ' (모의 답변)', follow[answers.cause], context + '답변의 원인을 추가로 검증해야 합니다.')
+    return ask('I2' if qty else 'I3', hypothesis, owner + (' 재고 수량 감소가 출하 증가 때문인가요, 감산 때문인가요?' if qty else ' 재고 금액 감소에서 수량 감소와 단가·평가 변동의 영향을 나눠 주시겠어요?'), context + ('생산 축소로도 수량은 줄 수 있습니다.' if qty else '평가액 변화만으로도 금액이 줄 수 있어 수요 회복을 단정할 수 없습니다.'), {'cause': causes})
+
+OPTIONS = {'demand': ['재고 보충', '최종 판매 증가', '선구매'], 'commitment': ['수요 전망', '예약', '확정 주문'], 'stage': ['생산 개시', '고객 인증', '첫 출하'], 'delay': ['장비 반입', '양산 일정', '영향 미확인'], 'driver': ['판매단가', '출하량', '제품 구성']}
+
+LABELS = {'demand': '주문 증가 원인', 'commitment': '물량 확보 단계', 'stage': '진행 단계', 'delay': '영향 단계', 'driver': '매출 변화 요인'}
+
+TOPICS = {'주문': ('demand', '최종 수요와 재고 축적 구분', '늘어난 주문은 재고 보충, 최종 판매 증가, 선구매 중 어느 쪽에 가깝나요?', '일시적인 주문은 다음 분기에 반복되지 않을 수 있습니다.', ['재고 보충 이후에도 반복 발주가 이어지고 있나요?', '최종 판매와 실제 출하 추이가 같은 방향인가요?', '선구매로 다음 분기 예정 물량이 앞당겨졌나요?']), '수주': ('commitment', '수요 전망과 주문 확정 구분', '확보한 물량은 고객 수요 전망, 예약, 확정 주문 중 어느 단계인가요?', '확보 물량의 구속력에 따라 출하 가정을 다르게 검토합니다.', ['확정 발주로 전환되는 시점은 언제인가요?', '예약의 취소나 물량 조정이 가능한가요?', '확정 주문이라도 고객 요청에 따라 납기를 이연할 수 있나요?']), '출하': ('stage', '생산과 출하 시차 확인', '안내하신 일정은 생산 개시, 고객 인증, 첫 출하 중 어느 단계인가요?', '생산을 시작해도 당기에 출하되거나 매출로 인식된다고 볼 수 없습니다.', ['고객 인증 완료 전 생산분의 출하 일정은 언제인가요?', '고객 인증 후 상업 출하까지 얼마나 걸리나요?', '첫 출하분의 매출 인식 조건은 무엇인가요?']), '장비': ('delay', '장비 납기와 양산 일정 구분', '공개 가능한 범위에서 장비 반입과 양산 중 어느 단계에 영향이 있나요?', '납기 변화가 바로 양산 지연을 의미하지 않습니다.', ['반입 시점의 변화는 설치 일정 내에 흡수할 수 있나요?', '양산 일정 변화가 첫 출하에도 영향을 주나요?', '어떤 공개 일정으로 영향을 다시 확인할 수 있을까요?']), '매출': ('driver', '가격과 물량 분리', '공개 가능한 매출 변화의 주된 요인은 무엇인가요?', '같은 매출 변화도 서로 다른 제품 가정에서 발생할 수 있습니다.', ['동일 사양 기준으로도 단가가 달라졌나요?', '출하량 변화가 최종 판매 흐름과 일치하나요?', '제품별 단가를 고정해도 고가품 비중 효과가 남나요?'])}
+
+def history(q, day, facts, announcement):
+    items = []
+    if q['ambiguous'] or q['unsupported']:
+        return items
+    items.extend(ir_history.related(q, day))
+    if q['metric'] == '출하' and q['scope'] == '연결' and (q['end'] == '2024-09-30') and (q['product'] in ('DRAM', 'NAND')):
+        key = q['product'] + ' 출하'
+        for report in reports.visible(day):
+            entry = report['values'][key]
+            items.append(dict(source=report['broker'], kind=report['kind'], published=report['published'], detail=f"3Q24E {key} {entry['value']}% QoQ · {entry['page']}쪽 " + report['warning'], url=report['url'] + '#page=' + str(entry['page'])))
+    if q['metric'] == '장비':
+        contract = relations.visible(day).get('hanmi')
+        if contract:
+            items.append(dict(source=contract['issuer'], published=contract['published'], kind='원공시 · 발언과 동일 건인지 미확인', url=contract['url'], detail=' / '.join(contract['excerpt'])))
+    if q['metric'] in ('매출', '영업이익') and q['scope'] == '연결' and (q['end'] == '2024-09-30') and (q['preferred'] == '3개월'):
+        for r in reports.visible(day):
+            field = r['values'][q['metric']]
+            items.append(dict(source=r['broker'], published=r['published'], kind=r['kind'], detail=f"{q['metric']} {field['raw']} {field['unit']} · 3Q24E · {field['page']}쪽", url=r['url'] + '#page=' + str(field['page'])))
+    if announcement:
+        items.append(dict(source=announcement['issuer'], published=announcement['published'], kind=announcement['kind'], detail=announcement['excerpt'], url=announcement['url']))
+    for f in facts:
+        items.append(dict(source=f['issuer'], published=f['published'], kind=f['kind'], detail=f"{f['end']} · {f['row_name']} / {f['col_name']} / {f['raw']} {f['unit']}", url=f['url']))
+    return sorted(items, key=lambda it: it['published'], reverse=True)
+
+def candidate(rule, title, question, reason, points, evidence=False, excluded=''):
+    return dict(rule=rule, hypothesis=title, question=question, reason=reason, points=points, score=sum(points), evidence=evidence, excluded=excluded, choices={})
+
+def rank(candidates):
+    usable = [item for item in candidates if not item['excluded']]
+    return sorted(usable, key=lambda it: (-it['score'], -int(it['evidence']), it['rule']))[0]
+
+def select(q, answers, primary, items, confirmed):
+    topic = q['metric']
+    candidates = []
+    controls = {}
+    if primary:
+        priority = primary['rule'] in ('I1', 'P1', 'U1', 'S0')
+        first = candidate(primary['rule'], primary['hypothesis'], primary['question'], primary['reason'], [2, 2, 2] if priority else [2, 2, 1], bool(confirmed))
+        first['choices'] = primary['choices']
+        candidates.append(first)
+    if topic in TOPICS and (not primary or primary['rule'] == 'S1'):
+        key, hypothesis, prompt, reason, follow = TOPICS[topic]
+        options = OPTIONS[key]
+        value = getattr(answers, key)
+        controls[key] = options
+        if not primary:
+            question = candidate(key + '-1', hypothesis, prompt, reason, [2, 2, 2], bool(items))
+            question['choices'] = {key: options}
+            candidates.append(question)
+        if value:
+            candidates[0]['excluded'] = '모의 답변으로 확인 · ' + value
+            candidates.append(candidate(key + '-2', hypothesis, follow[options.index(value)], f'모의 답변 ‘{value}’의 후속 검증입니다. ' + reason, [2, 2, 1], bool(items)))
+        candidates.append(candidate(key + '-3', hypothesis, '비교 기준은 전년 동기와 직전 분기 중 어느 쪽인가요?', '비교 시점이 달라지면 증감 해석도 달라집니다.', [1, 1, 2]))
+    if confirmed and topic in ('매출', '매출원가', '판관비', '영업이익'):
+        candidates.append(candidate('published', topic, '공개 금액은 얼마인가요?', '기준 기간의 금액 확인', [2, 1, 2], True, '이미 공개된 수치 · 출처 이력 참조'))
+    if topic == '재고' and (not q['unsupported']):
+        for key, title in (('owner', '재고 대상'), ('unit', '금액 또는 수량')):
+            resolved = getattr(answers, key) or q[key]
+            if resolved:
+                candidates.append(candidate('known-' + key, title, title + ' 확인', title, [1, 2, 2], False, '발언 또는 모의 답변에서 확인 · ' + resolved))
+        if primary['rule'] not in ('I1', 'U1'):
+            candidates.append(candidate('I5', '비교 시점 확인', '비교한 재고 기준일은 언제인가요?', '기준일이 다른 잔액은 직접 비교하기 어렵습니다.', [1, 1, 2]))
+    selected = rank(candidates).copy()
+    selected['controls'] = controls
+    selected['audit'] = [{k: c[k] for k in ('rule', 'hypothesis', 'score', 'points', 'evidence', 'excluded')} for c in candidates]
+    return selected
+
+interview = NS(history=history,select=select)
+
+def query(req):
+    q = interpret(req.text, req.day, req.scope)
+    facts = []
+    if q['metric'] == '재고':
+        q['owner'] = req.answers.owner or q['owner']
+        q['unit'] = req.answers.unit or q['unit']
+        q['inventory_unmatched'] = q['owner'] == '고객사' or q['unit'] == '수량'
+    for fact in search(db, q, req.day):
+        try:
+            facts.append(connect(fact))
+        except (ValueError, OSError, IndexError):
+            continue
+    facts.sort(key=lambda f: f['period'] != q['preferred'])
+    announcement = release.lookup(q, req.day)
+    suggestion = recommend(q, req.answers, facts or announcement)
+    if announcement and (not facts):
+        suggestion['reason'] = '현재 회사 실적 발표의 억 원 단위 수치만 확인됩니다. 세부 효과는 추가 확인이 필요합니다.'
+    items = interview.history(q, req.day, facts, announcement)
+    chosen = interview.select(q, req.answers, suggestion, items, bool(facts or announcement))
+    return dict(intent=q, facts=facts, announcement=announcement, suggestion=chosen, history=items)
+
+def calculate(ds, actuals, req):
+
+    def value(label):
+        return D(ds['values'][label]['value'])
+
+    def previous(label):
+        return D(actuals[label]['raw'].replace(',', '')) / 1000
+
+    def run(shocks):
+        values = {}
+        factors = {}
+        for name in ('DRAM', 'NAND'):
+            price = value(name + ' ASP') + getattr(shocks, name.lower() + '_p')
+            volume = value(name + ' 출하') + getattr(shocks, name.lower() + '_q')
+            if min(price, volume) < -100:
+                raise ValueError('가격과 물량의 감소율은 100%를 초과할 수 없습니다.')
+            factors[name] = dict(p=price, q=volume, prior=value(name + ' 전기매출'))
+            values[name] = factors[name]['prior'] * (1 + price / 100) * (1 + volume / 100)
+        values['기타'] = value('기타 매출')
+        sales = sum(values.values())
+        rate = previous('매출원가') / previous('매출') + shocks.cost_pp / 100
+        sga = previous('판관비') + shocks.sga_delta
+        if rate < 0 or sga < 0:
+            raise ValueError('매출원가율과 판관비는 음수로 설정할 수 없습니다.')
+        values.update({'매출': sales, '매출원가': sales * rate, '판관비': sga, '영업이익': sales - sales * rate - sga})
+        return dict(values=values, factors=factors, rate=rate * 100)
+    base = run(Scenario(day=req.day))
+    changed = run(req)
+    delta = {k: v - base['values'][k] for k, v in changed['values'].items()}
+    bridge = []
+    for key in ('dram_p', 'dram_q', 'nand_p', 'nand_q', 'cost_pp', 'sga_delta'):
+        shift = getattr(req, key)
+        single = run(Scenario(day=req.day, **{key: shift}))['values']
+        bridge.append(dict(key=key, shift=shift, sales=single['매출'] - base['values']['매출'], profit=single['영업이익'] - base['values']['영업이익']))
+    for product in ('DRAM', 'NAND'):
+        prefix = product.lower()
+        cross = base['factors'][product]['prior'] * getattr(req, prefix + '_p') * getattr(req, prefix + '_q') / 10000
+        bridge.append(dict(key=prefix + '_pq', sales=cross, profit=cross * (1 - base['rate'] / 100)))
+    bridge.append(dict(key='sales_cost', sales=D(0), profit=-delta['매출'] * req.cost_pp / 100))
+    if sum((row['sales'] for row in bridge)) != delta['매출'] or abs(sum((row['profit'] for row in bridge)) - delta['영업이익']) > D('1e-16'):
+        raise ValueError('영향 분해와 총 증감의 합계가 일치하지 않습니다.')
+    gaps = {label: base['values'][label] - value(label) for label in ('매출', '영업이익')}
+    return dict(base=base, changed=changed, delta=delta, gaps=gaps, inputs=req, bridge=bridge, bridge_formula='single-factor-plus-cross-v1', ds=ds, previous=actuals, formula='qoq-index-v1', unit='십억원')
+
+FORMULA = 'incremental-fcff-v1'
+
+def simulate(c):
+    end = c.ready + c.life - 1
+    rows = []
+    book = balance = total = D(0)
+    annual = 1 + c.discount / 100
+    for t in range(end + 1):
+        spend = c.capex if t == c.paid else D(0)
+        book += spend
+        dep = (book if t == end else c.capex / c.life) if t >= c.ready else D(0)
+        book -= dep
+        active = t >= c.production
+        sales = c.price * c.quantity / 10 ** 6 if active else D(0)
+        margin = sales - (c.costs if active else D(0))
+        ebit = margin - dep
+        tax = max(D(0), ebit) * c.tax / 100
+        required = sales * c.working / 100
+        invested = required - balance
+        recovery = required if t == end else D(0)
+        balance = required - recovery
+        flow = ebit - tax + dep - spend - invested + recovery
+        pv = flow / annual ** (D(t) / 4)
+        total += pv
+        rows.append(dict(t=t, spend=spend, dep=dep, book=book, sales=sales, ebit=ebit, tax=tax, invested=invested, recovery=recovery, flow=flow, pv=pv))
+    return dict(npv=total, rows=rows, formula=FORMULA)
+
+def validate_schedule(self):
+    if not self.capex or not self.paid <= self.ready <= self.production < self.ready + self.life:
+        raise ValueError('투자금과 집행·사용 가능·양산·종료 순서를 확인하세요.')
+    return self
+
+TARGETS = ('sales', 'profit')
+
+MIN_TRAIN = 6
+
+MIN_EVAL = 20
+
+def fit(xs, ys, x):
+    center, base = (mean(xs), mean(ys))
+    denom = sum(((v - center) ** 2 for v in xs))
+    slope = sum(((v - center) * (y - base) for v, y in zip(xs, ys))) / denom if denom else 0
+    return dict(base=base, extra=base + slope * (x - center), slope=slope, center=center)
+
+def scores(samples):
+    errors = {}
+    for model in ('base', 'extra'):
+        residuals = [s[model] - s['actual'] for s in samples]
+        errors[model] = dict(mae=mean(map(abs, residuals)), rmse=sqrt(mean((v * v for v in residuals))))
+    errors['gain'] = {k: errors['base'][k] - errors['extra'][k] for k in ('mae', 'rmse')}
+    return errors
+
+def evaluate(rows, start=None, end=None):
+    tests = []
+    for t in range(MIN_TRAIN + 1, len(rows) - 1):
+        target = rows[t + 1]
+        if start and target['q'] < start or (end and target['q'] > end):
+            continue
+        if not rows[t]['published'] < target['published']:
+            raise ValueError('공개일 순서 오류')
+        xs = [rows[i]['inventory'] - rows[i - 1]['inventory'] for i in range(1, t + 1)]
+        fold = dict(q=target['q'], origin=rows[t]['q'], asof=rows[t]['published'], n=t - 1, delta=xs[-1], published=target['published'])
+        for k in TARGETS:
+            ys = [rows[i + 1][k] - rows[i][k] for i in range(1, t)]
+            params = fit(xs[:-1], ys, xs[-1])
+            for m in ('base', 'extra'):
+                params[m] += rows[t][k]
+            fold[k] = dict(params, actual=target[k])
+        tests.append(fold)
+    metrics = {k: scores([s[k] for s in tests]) for k in TARGETS} if tests else {}
+    return dict(tests=tests, metrics=metrics, small=len(tests) < MIN_EVAL, minimum=MIN_EVAL, history=rows)
+
+defaults={'demand': '', 'commitment': '', 'stage': '', 'delay': '', 'driver': '', 'owner': '', 'unit': '', 'cause': '', 'base': ''}
+
+ranges={'dram_p': (-100, 500, 4), 'dram_q': (-100, 500, 4), 'nand_p': (-100, 500, 4), 'nand_q': (-100, 500, 4), 'cost_pp': (-100, 500, 4), 'sga_delta': (-100000, 100000, 3)}
+
+cap_ranges={'capex': (0, 1000000000, 4), 'paid': (0, 40, 0), 'ready': (0, 40, 0), 'production': (0, 40, 0), 'life': (1, 80, 0), 'price': (0, 1000000000, 4), 'quantity': (0, 1000000000, 0), 'costs': (0, 1000000000, 4), 'working': (0, 100, 4), 'tax': (0, 100, 4), 'discount': (0, 100, 4)}

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>IR 데스크 · SK하이닉스</title><link rel="stylesheet" href="./style.css"></head>
+<body>
+<header><div class="brand"><i></i>IR 데스크</div><strong id="realIssuer">SK하이닉스 <small>000660</small></strong>
+<strong id="sectorTitle" hidden>반도체 · 자동차</strong><strong id="fiction" hidden>가상 메모리사 B · 모의 자료</strong><div id="dataTags" class="tags"><span>실제 공시</span><span>모의 IR</span><span>규칙 모드</span></div>
+<label>조회 기준일 <select id="day"><option >2022-07-01</option><option >2024-07-20</option><option >2024-07-25</option><option >2024-07-26</option><option >2024-08-14</option><option >2024-09-24</option><option >2024-09-25</option><option >2024-09-26</option><option >2024-10-02</option><option >2024-10-05</option><option >2024-10-07</option><option >2024-10-15</option><option >2024-10-24</option><option >2024-11-14</option><option selected>2024-11-15</option><option >2026-03-17</option><option >2026-07-01</option><option >2026-12-29</option><option >2026-12-30</option></select> KST 일말</label></header>
+<div id="sessionInfo">공개 데모 · 2026-12-30 빌드 · 기준일별 보관 자료 · 메모는 이 탭에서만 유지</div>
+<nav aria-label="연구 도구">
+<div role="group" aria-label="기업 분석"><button id="desk" class="active" aria-current="page">IR 데스크</button><button id="compare">전망 비교</button><button id="model">손익 시나리오</button><button id="investment">투자·현금흐름</button><button id="verify">전망 검증</button></div>
+<div role="group" aria-label="정보 모니터링"><button id="coverage">관심 기업</button><button id="watch">공시·뉴스 모니터</button><button id="replay">모의 정정 재생</button><button id="industry">산업 지표</button><button id="brief">모닝 브리프</button></div>
+<div role="group" aria-label="성과 검증"><button id="prediction">지표 예측력</button><button id="market">주가 반응</button><button id="sectors">업종 비교</button></div>
+</nav>
+<div id="sectorsView" hidden></div>
+<div id="investmentView" hidden></div>
+<div id="marketView" hidden></div>
+<div id="predictionView" hidden></div>
+<div id="briefView" hidden></div>
+<div id="industryView" hidden></div>
+<div id="verification" hidden></div>
+<div id="watchView" hidden></div>
+<div id="graph" hidden></div>
+<div id="simulation" hidden></div>
+<div id="research" hidden></div>
+<dialog id="sourceDialog" aria-labelledby="detailHeading">
+<div class="line"><h2 id="detailHeading">원문 확대</h2><button type="button" id="closeSource">닫기</button></div>
+<div id="detailBody"></div>
+</dialog>
+<main>
+<section><h2>IR 메모 <small>탭 전용</small></h2>
+<label for="memo">모의 발언</label>
+<textarea id="memo" maxlength="1000" placeholder="발언을 입력하세요">이번 3분기 매출 수준</textarea>
+<div class="line"><select id="scope" aria-label="기본 재무제표"><option>연결</option><option>별도</option></select><button id="save">발언 기록 ＋</button></div>
+
+<h3>시연 예문</h3><div id="samples"></div>
+<h3>발언 기록 <small id="count"></small></h3><div id="log"></div>
+<p class="muted">이 탭에서만 보관합니다. 새로고침하면 기록이 삭제됩니다.</p></section>
+<section><h2>검색 근거 <small id="state"></small></h2>
+<div id="intent"></div><div id="announcement"></div><div id="facts"></div><div id="viewer"></div><div id="timeline"></div></section>
+<section><h2>가설 검증 <small>검토 전</small></h2>
+<div id="panel" aria-live="polite"></div><div id="answers"></div>
+</section>
+</main><footer>개인 면접 프로젝트 · GitHub Pages · 실시간 수집, 음성 전사, 검토 승인 및 서버 저장 제외</footer>
+<script src="./adapter.js"></script><script src="./ui.js"></script></body></html>

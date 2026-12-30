@@ -1238,6 +1238,8 @@ async function loadSectors(){
   const modal=$('lookup'), input=$('lookupText'), issuer=$('lookupIssuer');
   const rows=$('lookupRows'), status=$('lookupState');
   let ticket=0;
+  const hybrid=$('hybridSearch');
+  if(hybrid)hybrid.onchange=search;
   function clear(){
     ticket++;
     rows.replaceChildren();
@@ -1249,12 +1251,17 @@ async function loadSectors(){
     if(!day||!text){status.textContent='기준일과 검색어를 확인하세요.';return;}
     status.textContent='공개 근거를 찾고 있습니다.';
     try{
-      const result=await fetchData('/evidence/search',{day,text,issuer:issuer.value});
+      const mode=hybrid?.checked?'hybrid':'bm25';
+      const result=await fetchData('/evidence/search',{day,text,issuer:issuer.value,mode});
       if(id!==ticket||!modal.open)return;
       const chosen=issuer.value;
       issuer.replaceChildren(new Option('전체 발행처',''),...result.issuers.map(v=>new Option(v,v)));
       issuer.value=chosen;
       status.textContent=result.items.length?'관련 후보 '+result.items.length+'건 · 검색어 일치 순 · 최대 5건':'일치하는 공개 근거가 없습니다.';
+      if(result.status==='model_unavailable')status.textContent='로컬 AI 모델을 사용할 수 없어 어휘 검색으로 전환했습니다. '+status.textContent;
+      if(result.mode==='hybrid'){
+        status.textContent=result.items.length?'검토 후보 '+result.items.length+'건 · 첫 결과는 어휘 순위 유지 · 이후 어휘·의미 순위 결합':'일치하는 공개 근거가 없습니다. 어휘 단서가 없어 AI 검색을 보류했습니다.';
+      }
       for(const item of result.items){
         const card=add(rows,'div','','lookupItem');
         add(card,'strong',item.issuer+' · '+item.kind);
@@ -1265,7 +1272,11 @@ async function loadSectors(){
         add(card,'p',item.locator,'muted');
         const proof=add(card,'details','');
         add(proof,'summary','공개 '+item.published+' · 국내 사용 '+item.available);
-        add(proof,'p','일치어 '+item.matches.join(' · '));
+        if(item.matches.length)add(proof,'p','일치어 '+item.matches.join(' · '));
+        if(item.evidence_status==='candidate_only'){
+          add(proof,'p','어휘 순위 '+(item.lexical??'상위 5개 밖')+' · 의미 순위 '+(item.semantic??'상위 5개 밖'));
+          if(!item.lexical)add(card,'small','의미 검색 후보 · 원문 직접 확인 필요');
+        }
         add(proof,'p',item.digest_scope+' SHA-256 '+item.digest,'muted');
       }
       modal.scrollTop=0;

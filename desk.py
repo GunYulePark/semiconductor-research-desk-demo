@@ -253,6 +253,28 @@ def periods(text):
         quarters.append(int(a or b))
     return (years, quarters)
 
+def financial_wording(text, stock):
+    """Positive vocabulary for the HTML, earnings release and report paths.
+
+    Consume once from left to right. Unknown qualifiers must not inherit the
+    default issuer. Avoid nested regex repetition over free-form memo text.
+    """
+    pattern = 'sk하이닉스|하이닉스|skhynix|000660|연결|별도|개별|전사|기준|공시|실제|발표액?|확정|실적|이번|직전|지난해|지난|작년|재작년|올해|금년|분기말|분기|기말|누적|누계|당분기|3개월|(?:fy)?(?:20)?[0-9]{2}년?|[1-4]q|q[1-4]|[1-4](?=분기)|fy(?=[0-9])|계획이아닌|목표가아닌|계획말고|목표말고|수준|금액|얼마(?:였나요|인가요|야)?|규모|볼까요|확인|조회|검토|부탁합니다|알고|싶습니다|하고|합니다|해주세요|보여주세요|알려주세요|입니다|했습니다|됐습니다|었습니다|었어요|었다고|어요|다고|들었습니다|[은는이가의을를요말.?,？]'
+    if stock:
+        pattern += '|재고자산|재고|인벤토리|inventory|장부금액|장부가|잔액|자사|당사|우리회사|고객사?|거래처|수량|물량|개수|정상화|증가|감소|늘|줄|출하|와|과'
+    else:
+        pattern += '|매출원가|매출액?|외형|revenue|sales|cogs|판관비|판매비와관리비|영업이익|영업손익|operatingprofit|전망치?|예상치?|추정치?|forecast|estimate|e(?=매출|영업|판관|revenue|sales)|변동|반등'
+        if re.search('전망|추정|예상|forecast|estimate', text):
+            pattern += '|교보증권|ds투자증권'
+    token = re.compile(pattern)
+    pos = 0
+    while pos < len(text):
+        match = token.match(text, pos)
+        if not match:
+            return False
+        pos = match.end()
+    return True
+
 def interpret(text, day, scope):
     s = re.sub('\\s+', '', text.lower())
     has = lambda pattern: bool(re.search(pattern, s))
@@ -319,6 +341,10 @@ def interpret(text, day, scope):
         conflict = '조회할 연도와 분기를 하나만 지정해 주세요.'
     elif re.search('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치', checks):
         conflict = '요청한 세부 지표나 기간의 직접 근거가 없습니다. 조회 대상을 구체화해 주세요.'
+    if not conflict and re.search('(?<![0-9])(?!000660)[0-9]{6}(?![0-9])', text):
+        conflict = '종목코드를 확인해 주세요. SK하이닉스(000660)만 지원합니다.'
+    if not conflict and (not unsupported) and (not ambiguous) and (not qualitative) and (metric != '미등록') and (stock or (y == 2024 and k in (2, 3))) and (not financial_wording(s, stock)):
+        conflict = '기업·기간·지표를 확인할 수 없습니다. SK하이닉스의 분기와 지표만 지정해 주세요.'
     unsupported = unsupported or bool(conflict)
     if has('별도|개별|연결'):
         scope = '별도' if has('별도|개별') else '연결'

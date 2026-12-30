@@ -250,6 +250,8 @@ def interpret(text, day, scope):
     has = lambda pattern: bool(re.search(pattern, s))
     products = [name for name, pattern in (('DRAM', 'dram|디램|d램'), ('NAND', 'nand|낸드'), ('HBM', 'hbm')) if has(pattern)]
     product = products[0] if len(products) == 1 else None
+    details = set(re.findall('ssd|(?:lp|g)?ddr(?:[2-7]x?|(?![a-z0-9]))|서버용?메모리', s))
+    detail = next(iter(details)).upper() if len(details) == 1 else None
     stock = has('재고|인벤토리|inventory')
     metrics = [name for name, pattern in {'재고': '재고|인벤토리|inventory', '매출': '매출(?!원가)|외형|revenue|sales', '매출원가': '매출원가|cogs', '판관비': '판관비|판매비와관리비', '영업이익': '영업이익|영업손익|operatingprofit'}.items() if has(pattern)]
     metric = metrics[0] if len(metrics) == 1 else '미등록'
@@ -280,7 +282,7 @@ def interpret(text, day, scope):
     conflict = ''
     if has('현대차|현대자동차|기아차|한미반도체|한미semi|hanmisemi|042700|samsung|sk스퀘어|sksquare|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사'):
         conflict = '다른 기업이 언급됐습니다. SK하이닉스 지표만 따로 조회해 주세요.'
-    elif has('ssd|ddr[2-6]|lpddr|gddr|메모리사업|메모리부문|서버용메모리|서버메모리'):
+    elif has('메모리사업|메모리부문') or len(details) > 1 or (detail and (not qualitative)):
         conflict = '제품·사업부 단위 직접 근거가 없습니다. 전사 수치로 대체하지 않습니다.'
     elif metric in ('매출', '영업이익', '판관비', '매출원가') and re.search('계획|목표|예산', re.sub('계획이아닌|목표가아닌|계획말고|목표말고', '', s)):
         conflict = '회사 계획이나 목표를 실제 실적이나 증권사 추정으로 대체할 수 없습니다.'
@@ -315,7 +317,7 @@ def interpret(text, day, scope):
     forecast_only = metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정|[1-4]q(?:20)?\\d{2}e|q[1-4]e|forecast|estimate')
     direction = re.search('증가|늘었|늘어|늘고|쌓였|쌓이|확대|상승|감소|줄었|줄어|줄고|축소|하락', s)
     rising = bool(stock and direction and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
-    return dict(metric=metric, volume=volume, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
+    return dict(metric=metric, volume=volume, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
 
 def recommend(q, answers, facts):
 
@@ -380,7 +382,7 @@ TOPICS = {'주문': ('demand', '최종 수요와 재고 축적 구분', '늘어�
 
 def history(q, day, facts, announcement):
     items = []
-    if q['ambiguous'] or q['unsupported']:
+    if q['ambiguous'] or q['unsupported'] or q.get('product_detail'):
         return items
     items.extend(ir_history.related(q, day))
     if q['metric'] == '출하' and q['scope'] == '연결' and (q['end'] == '2024-09-30') and (q['product'] in ('DRAM', 'NAND')):

@@ -278,13 +278,19 @@ def interpret(text, day, scope):
     checks = s.replace('전분기대비', '') if volume else s
     unsupported = len(metrics) > 1 or bool(re.search('총이익|원가율|증가율|비율|이익률|회전율|삼성|전분기|상반기|하반기', checks)) or (not qualitative and bool(products)) or (len(products) > 1)
     conflict = ''
-    if has('현대차|현대자동차|기아차|한미반도체|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사'):
+    if has('현대차|현대자동차|기아차|한미반도체|한미semi|hanmisemi|042700|samsung|sk스퀘어|sksquare|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사'):
         conflict = '다른 기업이 언급됐습니다. SK하이닉스 지표만 따로 조회해 주세요.'
+    elif has('ssd|ddr[2-6]|lpddr|gddr|메모리사업|메모리부문|서버용메모리|서버메모리'):
+        conflict = '제품·사업부 단위 직접 근거가 없습니다. 전사 수치로 대체하지 않습니다.'
+    elif metric in ('매출', '영업이익', '판관비', '매출원가') and re.search('계획|목표|예산', re.sub('계획이아닌|목표가아닌|계획말고|목표말고', '', s)):
+        conflict = '회사 계획이나 목표를 실제 실적이나 증권사 추정으로 대체할 수 없습니다.'
+    elif metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정') and has('실제|실현|확정실적'):
+        conflict = '추정치와 실제 실적 중 먼저 확인할 자료를 지정해 주세요.'
     elif has('연결') and has('별도|개별'):
         conflict = '연결과 별도 중 어느 범위를 조회할까요?'
     elif has('누적|누계') and has('3개월|당분기'):
         conflict = '3개월과 누적 중 어느 기간을 조회할까요?'
-    elif len(quarters) > 1 or len(set(years)) > 1 or (year and has('내년|차년|올해|작년|익년')):
+    elif len(quarters) > 1 or len(set(years)) > 1 or (year and has('내년|차년|올해|작년|익년|지난해|전년|금년|다음해')):
         conflict = '조회할 연도와 분기를 하나만 지정해 주세요.'
     elif re.search('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치', checks):
         conflict = '요청한 세부 지표나 기간의 직접 근거가 없습니다. 조회 대상을 구체화해 주세요.'

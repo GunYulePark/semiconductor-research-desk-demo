@@ -287,6 +287,110 @@ async function loadReports(){
 }
 
 ;
+let rollingActive=false;
+function rollingMenu(host){
+  const bar=add(host,'div','','rollingMenu');
+  for(const [title,on] of [['제품별 · 2024년 3분기',false],['연결 손익 · 1~4분기',true]]){
+    const tab=button(bar,title,()=>{if(rollingActive!==on){rollingActive=on;setupModel();}});
+    tab.classList.toggle('active',on===rollingActive);
+    tab.setAttribute('aria-pressed',String(on===rollingActive));
+  }
+  if(rollingActive)rollingPanel(host);
+  return rollingActive;
+}
+function rollingPanel(host){
+  const panel=add(host,'section','','rollingPanel');
+  const title=add(panel,'div','','line');
+  add(title,'h2','SK하이닉스 · 연결 손익 모의 분석');
+  const horizon=add(title,'select','');
+  horizon.setAttribute('aria-label','모의 기간');
+  for(let n=1;n<=4;n++)horizon.add(new Option(n+'개 분기',n));
+  horizon.value='4';
+  add(panel,'p','마지막 공개 정기보고서가 기준입니다. 잠정실적은 반영하지 않습니다. 전사 가격·물량 지수는 모의 가정이며 실제 제품별 단가·출하량과 구분합니다.','muted');
+  add(panel,'p','직전 분기 대비 변화를 입력하세요. 가격과 물량은 곱하고 원가율과 판관비 증감은 더해 누적합니다. 기준일 변경 시 초기화됩니다.');
+  const names={price_pct:'가격 (%)',volume_pct:'물량 (%)',cost_pp:'원가율 (%p)',sga_delta:'판관비 (백만원)'};
+  const grid=add(panel,'div','','rollingGrid');
+  const editors=Array.from({length:4},(_,i)=>{
+    const card=add(grid,'div','','rollingCard');
+    const label=add(card,'strong','T+'+(i+1));
+    const fields={};
+    for(const [key,name] of Object.entries(names)){
+      const line=add(card,'label',name,'line');
+      const input=add(line,'input','');
+      input.type='number';input.step='any';input.value='0';input.required=true;
+      input.id='roll-'+i+'-'+key;
+      input.setAttribute('aria-label','T+'+(i+1)+' '+name);
+      input.oninput=calculatePath;fields[key]=input;
+    }
+    return {label,fields,card};
+  });
+  button(panel,'모의 가정 초기화',setupModel);
+  const result=add(panel,'div','');
+  result.id='rollingResult';
+  let ticket=0;
+  async function calculatePath(){
+    const id=++ticket,day=$('day').value;
+    result.replaceChildren();
+    editors.forEach((e,i)=>{e.card.hidden=i>=Number(horizon.value);});
+    if(!day)return;
+    const steps=[];
+    for(const {fields} of editors.slice(0,Number(horizon.value))){
+      const step={};
+      for(const [k,f] of Object.entries(fields)){
+        if(!f.value||!f.validity.valid){add(result,'aside','빈칸 없이 숫자를 입력하세요.');return;}
+        step[k]=f.value;
+      }
+      steps.push(step);
+    }
+    try{
+      const res=await deskFetch('/quarters/scenario',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({day,steps})});
+      const data=await res.json();
+      if(id!==ticket||!panel.isConnected)return;
+      if(!res.ok){add(result,'aside',typeof data.detail==='string'?data.detail:'입력 범위 또는 자릿수를 확인하세요.');return;}
+      if(!data.available){add(result,'p','이 기준일에는 공개된 정기보고서가 없습니다.');return;}
+      add(result,'h3',data.anchor_q+' 실제 손익 유지 대비 · 백만원');
+      const table=predTable(result,['분기','매출','매출원가','판관비','영업이익','영업이익 증감']);
+      const values=v=>[v.sales,v.cost,v.sga,v.profit].map(amount);
+      predRow(table,[data.anchor_q+' 실제',...values(data.base),'—']).className='total';
+      data.projection.forEach((s,i)=>{
+        editors[i].label.textContent=s.q+' 모의';
+        predRow(table,[s.q+' 모의',...values(s.values),amount(s.delta.profit)]);
+      });
+      const effects=add(result,'details','');
+      add(effects,'summary','영업이익 증감 분해 · 백만원');
+      const bridge=predTable(effects,['분기','가격','물량','가격 × 물량','원가율','판관비','합계']);
+      for(const s of data.projection){
+        const b=s.profit_bridge;
+        predRow(bridge,[s.q,...[b.price,b.volume,b.interaction,b.cost_rate,b.sga,s.delta.profit].map(amount)]);
+      }
+      add(effects,'p','기준 매출총이익에 가격·물량의 누적 변동률과 두 변동률의 곱을 각각 적용합니다. 원가율 효과는 변경 매출 × 누적 원가율 변화의 음수입니다. 반올림 전 합계를 검증합니다.');
+      add(result,'p','매출 = 기준 매출 × 가격 배수 × 물량 배수. 영업이익 = 매출 − 매출원가 − 판관비. CAPEX는 포함하지 않습니다.','muted');
+      rollingSources(result,data.anchor_sources);
+    }catch{if(id===ticket)add(result,'aside','계산 실패 · 엔진과 자료를 확인하세요.');}
+  }
+  horizon.onchange=calculatePath;
+  calculatePath();
+}
+function rollingSources(parent,sources){
+  const box=add(parent,'details','');
+  add(box,'summary','기준 공시 및 원문 셀 · '+sources.length+'건');
+  if(sources.length===2)add(box,'p','4분기 금액은 연간 누적에서 3분기 누적을 차감했습니다.');
+  for(const row of sources){
+    add(box,'h3',row.q+' · '+row.published+' 공개');
+    link(box,'접수번호 '+row.receipt,row.main);
+    for(const key of ['sales','cost','sga','profit']){
+      const c=row.cells[key+(sources.length===2?'_ytd':'')];
+      const section=row.sections[c.section];
+      const line=add(box,'p','');
+      link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,section.url);
+      add(line,'span','　'+c.label+' · '+c.span+' · '+c.raw+'백만원');
+      if(sources.length===1&&row[key+'_gap'])add(line,'small','　누적 차감과 '+row[key+'_gap']+'백만원 차이 · 원인 미확인');
+    }
+    add(box,'p','본문 SHA-256 '+row.sections[row.cells.sales_ytd.section].sha256,'muted');
+  }
+}
+
+;
 const simulation=$('simulation');
 let modelRequest=0;
 const fields={dram_p:'DRAM 가격',dram_q:'DRAM 출하량',nand_p:'NAND 가격',nand_q:'NAND 출하량',cost_pp:'매출원가율',sga_delta:'판관비'};
@@ -295,6 +399,8 @@ $('model').onclick=()=>navigate('model');
 $('day').addEventListener('input',()=>{if(!simulation.hidden)setupModel();});
 function setupModel(){
   simulation.replaceChildren();
+  modelRequest++;
+  if(rollingMenu(simulation))return;
   const params=add(simulation,'section','');
   add(params,'h2','가정 변경');
   add(params,'p','모의 조정 · 기준 대비 증감 입력','muted');

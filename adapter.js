@@ -36,7 +36,7 @@ async function deskFetch(url,opts={}){
   const day=args.day;
   if(path==='/query' && day==='2024-11-15' && args.text==='이번 3분기 매출 수준' &&
      args.scope==='연결' && !Object.keys(args.answers||{}).length)return Response.json(await initial);
-  if(['/evidence/search','/query','/scenario','/prediction','/investment/preview'].includes(path)){
+  if(['/evidence/search','/query','/scenario','/quarters/scenario','/prediction','/investment/preview'].includes(path)){
     const call=await engine;
     if(!call)throw Error('Python unavailable');
     const result=JSON.parse(call(path,JSON.stringify(args)));

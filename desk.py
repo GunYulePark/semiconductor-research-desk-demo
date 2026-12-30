@@ -57,6 +57,16 @@ def run_browser(path,payload):
     if path=="/query":
         answers=NS(**{**defaults,**params.get("answers",{})})
         return query(NS(day=day,scope=params.get("scope","연결"),text=params["text"],answers=answers))
+    if path=="/quarters/scenario":
+        limits={"price_pct":(-100,500,4),"volume_pct":(-100,500,4),
+                "cost_pp":(-100,100,4),"sga_delta":(-100000000,100000000,3)}
+        steps=params.get("steps")
+        if set(params)!={"steps"} or not isinstance(steps,list) or not 1<=len(steps)<=4:
+            raise ValueError("1~4개 분기를 지정하세요.")
+        if any(not isinstance(s,dict) or set(s)!=set(limits) for s in steps):
+            raise ValueError("모든 가정을 입력하세요.")
+        values=[{k:number(s[k],*v) for k,v in limits.items()} for s in steps]
+        return project(data["quarters"],day,values)
     if path=="/scenario":
         if not visible([data["base"]["ds"]],day):
             return {"available":False}
@@ -465,6 +475,49 @@ def calculate(ds, actuals, req):
         raise ValueError('영향 분해와 총 증감의 합계가 일치하지 않습니다.')
     gaps = {label: base['values'][label] - value(label) for label in ('매출', '영업이익')}
     return dict(base=base, changed=changed, delta=delta, gaps=gaps, inputs=req, bridge=bridge, bridge_formula='single-factor-plus-cross-v1', ds=ds, previous=actuals, formula='qoq-index-v1', unit='십억원')
+
+def next_quarter(q):
+    return f'{int(q[:4]) + 1}Q1' if q.endswith('4') else q[:5] + str(int(q[-1]) + 1)
+
+def project(rows, day, steps):
+    if not 1 <= len(steps) <= 4:
+        raise ValueError('1~4개 분기를 지정하세요.')
+    visible_rows = [r for r in rows if r['published'] <= day.isoformat()]
+    if not visible_rows:
+        return {'available': False}
+    anchor = visible_rows[-1]
+    if anchor['sales'] <= 0 or anchor['reconciliation'] or anchor['scope'] != '연결' or (anchor['unit'] != '백만원'):
+        raise ValueError('기준 손익을 확인하세요.')
+    refs = [anchor]
+    if anchor['prior_receipt']:
+        if len(visible_rows) < 2 or visible_rows[-2]['receipt'] != anchor['prior_receipt']:
+            raise ValueError('연간 차감 근거가 없습니다.')
+        refs.insert(0, visible_rows[-2])
+    base = {k: D(anchor[k]) for k in ('sales', 'cost', 'sga', 'profit')}
+    q = anchor['q']
+    price = volume = D(1)
+    rate_change = expense_change = D(0)
+    projection = []
+    for step in steps:
+        q = next_quarter(q)
+        price *= 1 + step['price_pct'] / 100
+        volume *= 1 + step['volume_pct'] / 100
+        rate_change += step['cost_pp'] / 100
+        expense_change += step['sga_delta']
+        sales = base['sales'] * price * volume
+        rate = base['cost'] / base['sales'] + rate_change
+        sga = base['sga'] + expense_change
+        if min(price, volume, rate, sga) < 0:
+            raise ValueError(q + ' · 가격·물량·원가율·판관비는 음수가 될 수 없습니다.')
+        cost = base['cost'] * price * volume + sales * rate_change
+        values = dict(sales=sales, cost=cost, sga=sga, profit=sales - cost - sga)
+        delta = {k: v - base[k] for k, v in values.items()}
+        gross = base['sales'] - base['cost']
+        bridge = dict(price=gross * (price - 1), volume=gross * (volume - 1), interaction=gross * (price - 1) * (volume - 1), cost_rate=-sales * rate_change, sga=-expense_change)
+        if abs(sum(bridge.values()) - delta['profit']) > D('0.000001'):
+            raise ValueError('손익 변동 합계 불일치')
+        projection.append(dict(q=q, assumptions=step, price_index=price * 100, volume_index=volume * 100, cost_rate_pct=rate * 100, values=values, delta=delta, profit_bridge=bridge))
+    return dict(available=True, mode='simulation', formula='consolidated-index-v1', day=day, anchor_q=anchor['q'], anchor_sources=refs, base=base, unit='백만원', scope='연결', projection=projection)
 
 FORMULA = 'incremental-fcff-v1'
 

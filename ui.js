@@ -903,6 +903,38 @@ function acquisitionNote(entry,item){
   add(detail,'p','계약금액 '+info.eur_million+'백만 EUR × 1,000,000 × '+info.rate+'원/EUR = '+info.won+'원');
   add(detail,'p','환율·분할 지급·인도 일정 근거 · 표 1 '+info.note_row+'행 '+info.note_col+'열. 실제 취득가액과 일정은 변동될 수 있습니다.','muted');
 }
+function noticeNote(entry,info){
+  if(!info)return;
+  if(!info.verified){
+    const hold=add(entry,'aside',(info.reason||'안내 공시 검수 필요')+' · 일정과 의제 표시 보류','noticeHold');
+    for(const [i,url] of (info.links||[]).entries()){
+      link(add(hold,'div',''),'후속 공시 후보 '+(i+1)+' · 동일 건 여부 미확인',url);
+    }
+    return;
+  }
+  const panel=add(entry,'section','','irNotice');
+  const obs=info.observation;
+  const stamp=s=>s.slice(0,19).replace('T',' ');
+  add(panel,'h3',info.issuer+' · IR 개최 예정');
+  for(const {city,start,end} of info.schedule){
+    add(panel,'div',city+'　'+start+(start===end?'':' ~ '+end));
+  }
+  add(panel,'p','표 1의 1·11행 기준 · 일정 변경 가능 · 시각과 시간대 미기재','muted');
+  add(panel,'p','개최 여부와 실제 발언은 미확인입니다. 안내된 의제로 수주나 특정 고객을 확정할 수 없습니다.');
+  const detail=add(panel,'details','');
+  add(detail,'summary','참가 대상과 예정 의제 · 공시 근거');
+  const fields=info.fields;
+  for(const key of ['audience','purpose','format','sponsor','agenda','start','time','location','schedule','decision','posting','webpage','related']){
+    const f=fields[key];
+    add(detail,'div',f.label+' · '+f.row+'행 '+f.col+'번째 셀','muted');
+    add(detail,'p',f.raw);
+  }
+  add(detail,'p','안내문에 IR 자료 게재일과 링크가 없습니다. 자료 공개 여부는 별도 확인이 필요합니다.');
+  link(detail,'DART 본문 · '+info.receipt,info.url);
+  add(detail,'p',info.coordinate_basis+' · 공백 정리','muted');
+  add(detail,'div','한국 시각 · 공개 '+stamp(obs.published)+' · 목록 확보 '+stamp(obs.listing_collected)+' · 본문 확보 '+stamp(obs.collected),'muted');
+  add(detail,'div','본문 SHA-256 '+info.digest,'muted');
+}
 function displayPublic(data,impact,day,bar,left,right){
   add(bar,'strong','실제 공시 · 보관 판본과 DART 수집본');
   button(bar,'마지막 수집 기준',()=>asOf(data.today));
@@ -926,6 +958,7 @@ function displayPublic(data,impact,day,bar,left,right){
     const clock=item.published.length===10?' · DART 검색 · 시각 미확인':' KST · RSS';
     add(entry,'div',item.published.slice(0,16).replace('T',' ')+clock+' · '+item.receipt,'muted');
     acquisitionNote(entry,item);
+    noticeNote(entry,item.ir_notice);
     if(item.version){
       const d=add(entry,'details','');
       add(d,'summary','첫 열람 구간과 수집 근거');

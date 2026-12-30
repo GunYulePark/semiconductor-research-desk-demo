@@ -57,7 +57,9 @@ def run_browser(path,payload):
     if path=="/query":
         answers=NS(**{**defaults,**params.get("answers",{})})
         return query(NS(day=day,scope=params.get("scope","연결"),text=params["text"],answers=answers))
-    if path=="/quarters/scenario":
+    if path in ("/quarters/scenario","/quarters/compare"):
+        if path=="/quarters/compare":
+            review_day=date.fromisoformat(params.pop("review_day",""))
         limits={"price_pct":(-100,500,4),"volume_pct":(-100,500,4),
                 "cost_pp":(-100,100,4),"sga_delta":(-100000000,100000000,3)}
         steps=params.get("steps")
@@ -66,6 +68,8 @@ def run_browser(path,payload):
         if any(not isinstance(s,dict) or set(s)!=set(limits) for s in steps):
             raise ValueError("모든 가정을 입력하세요.")
         values=[{k:number(s[k],*v) for k,v in limits.items()} for s in steps]
+        if path=="/quarters/compare":
+            return compare_path(data["quarters"],day,values,review_day)
         return project(data["quarters"],day,values)
     if path=="/scenario":
         if not visible([data["base"]["ds"]],day):
@@ -476,6 +480,17 @@ def calculate(ds, actuals, req):
     gaps = {label: base['values'][label] - value(label) for label in ('매출', '영업이익')}
     return dict(base=base, changed=changed, delta=delta, gaps=gaps, inputs=req, bridge=bridge, bridge_formula='single-factor-plus-cross-v1', ds=ds, previous=actuals, formula='qoq-index-v1', unit='십억원')
 
+def release_notice(q, day):
+    quarter_end = f'{q[:4]}-' + ('03-31', '06-30', '09-30', '12-31')[int(q[-1]) - 1]
+    state = 'ended' if day.isoformat() >= quarter_end else 'open'
+    evidence = None
+    if q == '2024Q3':
+        item = release.lookup(dict(unsupported=False, ambiguous=False, forecast_only=False, metric='매출', scope='연결', end='2024-09-30', preferred='3개월'), day)
+        if item:
+            state = 'announced'
+            evidence = {k: item[k] for k in ('published', 'url', 'locator', 'excerpt_sha256')}
+    return dict(state=state, quarter_end=quarter_end, evidence=evidence, backtest=False)
+
 def next_quarter(q):
     return f'{int(q[:4]) + 1}Q1' if q.endswith('4') else q[:5] + str(int(q[-1]) + 1)
 
@@ -516,8 +531,35 @@ def project(rows, day, steps):
         bridge = dict(price=gross * (price - 1), volume=gross * (volume - 1), interaction=gross * (price - 1) * (volume - 1), cost_rate=-sales * rate_change, sga=-expense_change)
         if abs(sum(bridge.values()) - delta['profit']) > D('0.000001'):
             raise ValueError('손익 변동 합계 불일치')
-        projection.append(dict(q=q, assumptions=step, price_index=price * 100, volume_index=volume * 100, cost_rate_pct=rate * 100, values=values, delta=delta, profit_bridge=bridge))
+        projection.append(dict(q=q, timing=release_notice(q, day), assumptions=step, price_index=price * 100, volume_index=volume * 100, cost_rate_pct=rate * 100, values=values, delta=delta, profit_bridge=bridge))
     return dict(available=True, mode='simulation', formula='consolidated-index-v1', day=day, anchor_q=anchor['q'], anchor_sources=refs, base=base, unit='백만원', scope='연결', projection=projection)
+
+def compare_path(rows, day, steps, review_day):
+    if review_day < day:
+        raise ValueError('결과 확인일은 모의 기준일 이후로 지정하세요.')
+    path = project(rows, day, steps)
+    if not path['available']:
+        return path
+    known = {r['q']: r for r in rows if r['published'] <= review_day.isoformat()}
+    matched = []
+    for step in path['projection']:
+        q = step['q']
+        actual = known.get(q)
+        row = dict(q=q, simulation=step['values'], timing=step['timing'], actual=None, difference=None, sources=[], status='unavailable')
+        if actual:
+            if actual['published'] <= day.isoformat() or actual['reconciliation']:
+                raise ValueError('실적 공개 시점 또는 원문 확인 필요')
+            refs = [actual]
+            if actual['prior_receipt']:
+                previous = known.get(q[:4] + 'Q3')
+                if not previous or actual['prior_receipt'] != previous['receipt']:
+                    raise ValueError('차감 근거 확인 필요')
+                refs.insert(0, previous)
+            values = {key: actual[key] for key in step['values']}
+            difference = {key: D(value) - step['values'][key] for key, value in values.items()}
+            row.update(actual=values, difference=difference, sources=refs, status='reported')
+        matched.append(row)
+    return dict(available=True, mode='retrospective_simulation', day=day, review_day=review_day, anchor_q=path['anchor_q'], unit=path['unit'], rows=matched)
 
 FORMULA = 'incremental-fcff-v1'
 

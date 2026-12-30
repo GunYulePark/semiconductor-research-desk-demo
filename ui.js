@@ -348,6 +348,15 @@ function rollingPanel(host){
       if(id!==ticket||!panel.isConnected)return;
       if(!res.ok){add(result,'aside',typeof data.detail==='string'?data.detail:'입력 범위 또는 자릿수를 확인하세요.');return;}
       if(!data.available){add(result,'p','이 기준일에는 공개된 정기보고서가 없습니다.');return;}
+      for(const s of data.projection){
+        const t=s.timing;
+        if(t.state==='announced'){
+          const warning=add(result,'aside',s.q+' · 기준일까지 회사 실적이 발표됐습니다. 이 계산은 발표값을 사용하지 않은 사후 모의입니다. ');
+          link(warning,'회사 발표 '+t.evidence.published,t.evidence.url);
+        }else if(t.state==='ended'){
+          add(result,'aside',s.q+' · 분기 종료 후 모의입니다. 정기보고서 외 실적 발표 여부는 미확인입니다.');
+        }
+      }
       add(result,'h3',data.anchor_q+' 실제 손익 유지 대비 · 백만원');
       const table=predTable(result,['분기','매출','매출원가','판관비','영업이익','영업이익 증감']);
       const values=v=>[v.sales,v.cost,v.sga,v.profit].map(amount);
@@ -366,14 +375,15 @@ function rollingPanel(host){
       add(effects,'p','기준 매출총이익에 가격·물량의 누적 변동률과 두 변동률의 곱을 각각 적용합니다. 원가율 효과는 변경 매출 × 누적 원가율 변화의 음수입니다. 반올림 전 합계를 검증합니다.');
       add(result,'p','매출 = 기준 매출 × 가격 배수 × 물량 배수. 영업이익 = 매출 − 매출원가 − 판관비. CAPEX는 포함하지 않습니다.','muted');
       rollingSources(result,data.anchor_sources);
+      rollingReview(result,day,steps);
     }catch{if(id===ticket)add(result,'aside','계산 실패 · 엔진과 자료를 확인하세요.');}
   }
   horizon.onchange=calculatePath;
   calculatePath();
 }
-function rollingSources(parent,sources){
+function rollingSources(parent,sources,caption="기준 공시 및 원문 셀"){
   const box=add(parent,'details','');
-  add(box,'summary','기준 공시 및 원문 셀 · '+sources.length+'건');
+  add(box,'summary',caption+' · '+sources.length+'건');
   if(sources.length===2)add(box,'p','4분기 금액은 연간 누적에서 3분기 누적을 차감했습니다.');
   for(const row of sources){
     add(box,'h3',row.q+' · '+row.published+' 공개');
@@ -388,6 +398,46 @@ function rollingSources(parent,sources){
     }
     add(box,'p','본문 SHA-256 '+row.sections[row.cells.sales_ytd.section].sha256,'muted');
   }
+}
+
+
+function rollingReview(parent,day,steps){
+  const box=add(parent,'details','');
+  box.id='rollingReview';
+  add(box,'summary','실제 결과와 사후 비교');
+  add(box,'p','모의 기준일 '+day+'을 유지합니다. 확인일까지 공개된 정기보고서의 실제값에서 모의값을 뺍니다. 당시 저장된 전망의 예측력 평가는 아닙니다.');
+  const line=add(box,'div','','line');
+  const label=add(line,'label','결과 확인일 (KST) ');
+  const input=add(label,'input','');
+  input.type='date';input.min=day;input.value=day;input.style.width='155px';
+  input.id='reviewDay';
+  let version=0;
+  const area=add(box,'div','');
+  area.id='reviewResults';
+  input.oninput=()=>{version++;area.replaceChildren();};
+  button(line,'사후 비교 실행',async()=>{
+    const call=++version,review_day=input.value;
+    area.replaceChildren();
+    if(!review_day||!input.validity.valid){add(area,'aside','모의 기준일보다 이른 날짜는 사용할 수 없습니다.');return;}
+    try{
+      const result=await fetchData('/quarters/compare',{day,steps,review_day});
+      if(call!==version||!box.isConnected)return;
+      if(!result.available){add(area,'p','기준 실적을 확인할 수 없습니다.');return;}
+      add(area,'h3','결과 확인일 '+review_day+' · 백만원');
+      const body=predTable(area,['분기','항목','모의','실제','실제 − 모의']);
+      for(const row of result.rows){
+        if(!row.actual){
+          predRow(body,[row.q,'정기보고서 미확인','—','—','—']);
+          continue;
+        }
+        for(const [field,name] of Object.entries({sales:'매출',cost:'매출원가',sga:'판관비',profit:'영업이익'})){
+          const tr=predRow(body,[row.q,name,amount(row.simulation[field]),amount(row.actual[field]),amount(row.difference[field])]);
+          if(field==='profit')tr.className='total';
+        }
+        rollingSources(area,row.sources,row.q+' 실제 공시 및 원문 셀');
+      }
+    }catch{if(call===version)add(area,'aside','결과 비교 실패 · 기준일과 자료를 확인하세요.');}
+  });
 }
 
 ;

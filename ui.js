@@ -671,7 +671,7 @@ function compareTable(parent,title,rows,inspect){
     if(amount){
       add(tr,'td',r.diff===null?'—':formatValue(r.diff));
       add(tr,'td',r.rate===null?'—':r.rate+'%');
-    }else add(tr,'td',r.verdict);
+    }else add(tr,'td',r.hypothesis?.state??r.verdict);
     add(tr,'td',verdictState(r));
   }
 }
@@ -737,6 +737,23 @@ async function showVerification(focus){
         }
       }
       if(row.note)add(right,'aside',row.note);
+      const h=row.hypothesis;
+      if(h){
+        const box=add(right,'div','','hypothesisTrace');
+        add(box,'h3',h.state+' · '+h.claim);
+        add(box,'p','상충 신호 · '+h.opposite);
+        add(box,'p',h.reason);
+        add(box,'strong',h.prompt_type+' · 규칙 기반');
+        add(box,'blockquote',h.question);
+        const detail=add(box,'details','');
+        add(detail,'summary','판정 근거 '+h.refs.length+'건 및 한계');
+        for(const key of h.refs){
+          const ref=row[key];
+          link(detail,(key==='source'?ref.broker+' 표 '+ref.page+'쪽':ref.source)+' · '+ref.published,ref.url);
+          add(detail,'p',key==='source'?'원문 좌표 '+ref.bbox.join(', ')+' pt':ref.location);
+        }
+        add(detail,'p',h.evidence_limit,'muted');
+      }
       if(!row.summary){
         add(right,'p','근거가 부족하거나 서로 달라 초안 승인을 보류합니다.');return;
       }

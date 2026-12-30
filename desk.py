@@ -331,6 +331,8 @@ def interpret(text, day, scope):
         conflict = '추정치와 실제 실적 중 먼저 확인할 자료를 지정해 주세요.'
     elif has('연결') and has('별도|개별'):
         conflict = '연결과 별도 중 어느 범위를 조회할까요?'
+    elif stock and has('누적|누계|3개월|평균|합산|연간'):
+        conflict = '재고는 특정 시점의 장부금액입니다. 조회할 분기 말이나 연말을 지정해 주세요.'
     elif has('누적|누계') and has('3개월|당분기'):
         conflict = '3개월과 누적 중 어느 기간을 조회할까요?'
     elif has('직전분기|이번분기|지난분기') and (year or quarters or offset or has('올해|금년') or (len(re.findall('직전분기|이번분기|지난분기', s)) > 1)):
@@ -353,6 +355,8 @@ def interpret(text, day, scope):
     if stock and (not (year or k or offset or has('올해|금년'))):
         end = None
     label = f"{y}년 {(str(k) + '분기' if k else '연간')}" if end else '공개 이력'
+    if stock:
+        label = (f'{y}년 {k}분기 말' if k else f'{y}년 말') if end else '검수 주석 이력 · 기간 미지정'
     owner = '고객사' if has('고객|거래처') else '자사' if has('자사|당사|우리회사') else ''
     unit = '수량' if has('수량|물량|개수') else '금액' if has('금액|장부가|장부금액') else ''
     if has('고객|거래처') and has('자사|당사|우리회사'):
@@ -579,6 +583,8 @@ def quarter_request(q, text, day):
     s = re.sub('(?<![a-z0-9])q([1-4])\\s+(?:fy\\s*)?((?:20)?\\d\\d)(?!\\d|개월|월|일|%|억|원)', '\\2q\\1', s)
     s = re.sub('([1-4])\\s*분기\\s*((?:20)?\\d\\d)년', '\\2년\\1분기', s)
     s = re.sub('\\s+', '', s)
+    if metric == '재고':
+        s = re.sub('((?:20)?\\d\\d)년말', '\\1q4', s)
     match = re.search('(?:(?:fy)?((?:20)?\\d\\d)년?|올해|금년|재작년|작년|지난해)?(?:q([1-4])|([1-4])분기|([1-4])q((?:20)?\\d\\d)?)|(?:이번|직전|지난)분기', s)
     if not match:
         return None
@@ -656,13 +662,26 @@ def query(req):
             continue
     facts.sort(key=lambda f: f['period'] != q['preferred'])
     announcement = release.lookup(q, req.day)
-    extra = error = None
+    extra = error = comparison = None
     args = None if facts or announcement else quarter_request(q, req.text, req.day)
     if args:
         try:
             extra = quarter_evidence(quarter_costs.history(req.day), req.day, *args)
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             error = '분기 원문 검수 필요'
+    if facts and q['metric'] == '재고' and (q['scope'] == '연결') and q['end'] and any((f['period'] == '전기말' for f in facts)):
+        try:
+            original = quarter_evidence(quarter_costs.history(req.day), req.day, q['end'][:4] + 'Q4', '재고', '기말')
+            if not original or len(facts) != 1:
+                raise ValueError('연말 공시 대조 불가')
+            ref = original['sources'][0]
+            note = facts[0]
+            if note['end'] != original['q'][:4] + '-12-31' or note['unit'] != original['unit'] or note['published'] <= ref['published'] or (note['raw'] != ref['cell']['raw']) or (note['eok'] != f"{original['value'] // 100:,}.{original['value'] % 100:02}"):
+                raise ValueError('연말 공시 대조 불일치')
+            comparison = original
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            error = '연말 재고와 후속 주석 대조 필요'
+            facts = []
     confirmed = bool(facts or announcement or extra)
     suggestion = recommend(q, req.answers, confirmed)
     if error:
@@ -672,8 +691,10 @@ def query(req):
     items = interview.history(q, req.day, facts, announcement)
     if extra:
         items.extend(quarter_history(extra))
+    if comparison:
+        items.extend(quarter_history(comparison))
     chosen = interview.select(q, req.answers, suggestion, items, confirmed)
-    return dict(intent=q, facts=facts, announcement=announcement, suggestion=chosen, history=items, quarter_evidence=extra, quarter_error=error)
+    return dict(intent=q, facts=facts, announcement=announcement, suggestion=chosen, history=items, quarter_evidence=extra, quarter_error=error, inventory_comparison=comparison)
 
 def calculate(ds, actuals, req):
 

@@ -170,7 +170,7 @@ function showQuarter(row){
   }
 }
 
-function render({intent:q,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error}){
+function render({intent:q,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
   if(announcement){
     const a=$('announcement');
     const link=add(a,'a','회사 발표 ↗');
@@ -204,6 +204,15 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
     add(b,'b',f.eok+'억 원');add(b,'small',f.raw+' '+f.unit+' ↗');
   });
   if(facts.length) openFact(facts[0],0);
+  if(comparison){
+    const ref=comparison.sources[0], cell=ref.cell;
+    const box=add($('viewer'),'div','','quarterRef');
+    add(box,'strong','연말 재무상태표와 후속 주석 일치');
+    add(box,'div',facts[0].end+' 잔액 · '+cell.raw+' 백만원 · 두 공시의 동일 잔액');
+    const link=add(box,'a',ref.published+' 사업보고서 원문 · 표 '+cell.table+' · '+cell.row+'행 '+cell.col+'열 ↗');
+    link.href=ref.section.url;link.target='_blank';link.rel='noreferrer';
+    add(box,'small','접수 '+ref.receipt+' · SHA-256 '+ref.section.sha256);
+  }
   if(history.length){
     const timeline=$('timeline');
     add(timeline,'h3','공개 이력 · '+history.length+'개 근거');

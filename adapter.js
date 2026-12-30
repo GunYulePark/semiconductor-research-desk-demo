@@ -9,6 +9,22 @@ const initial=asset('initial.json');
 const snapshots=new Map(), readItems=new Set();
 const notice=document.getElementById('sessionInfo');
 const readyText=notice.textContent;
+const snapshotDays=Array.from(document.getElementById('day').options,o=>o.value).sort();
+function tabSnapshot(item){
+  const latest=snapshotDays.filter(d=>d<=item.today).pop();
+  if(!latest)throw Error('자료 버전 확인 필요');
+  if(latest!==snapshotDays.at(-1)||latest!==item.today){
+    let warning=document.getElementById('snapshotNotice');
+    if(!warning){
+      warning=document.createElement('aside');
+      warning.id='snapshotNotice';
+      warning.setAttribute('role','status');
+      notice.after(warning);
+    }
+    warning.textContent='화면과 자료의 배포일이 다릅니다. 이 탭의 최근 자료 버튼은 '+latest+' 기준입니다. 새로고침해 최신 배포를 확인하세요.';
+  }
+  return {...item,today:latest};
+}
 notice.textContent=readyText+' · 계산 엔진 준비 중…';
 async function boot(){
   const script=document.createElement('script');
@@ -44,8 +60,18 @@ async function deskFetch(url,opts={}){
   }
   if(path==='/brief/read'){readItems.add(args.version);return Response.json({});}
   if(!/^\d{4}-\d\d-\d\d$/.test(day))throw Error('기준일 확인 필요');
-  if(!snapshots.has(day))snapshots.set(day,asset(day+'.json'));
+  if(!snapshots.has(day)){
+    const pending=asset(day+'.json').then(snapshot=>{
+      if(snapshot.verification?.as_of!==day)throw Error('조회일과 자료 불일치');
+      return snapshot;
+    }).catch(error=>{
+      snapshots.delete(day);
+      throw error;
+    });
+    snapshots.set(day,pending);
+  }
   let item=(await snapshots.get(day))[path.slice(1)];
+  if(path==='/monitor'||path==='/brief')item=tabSnapshot(item);
   if(path==='/brief')item={...item,items:item.items.filter(i=>!readItems.has(i.version))};
   return Response.json(item);
 }

@@ -488,7 +488,25 @@ function rollingSources(parent,sources,caption="기준 공시 및 원문 셀"){
       const line=add(box,'p','');
       link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,section.url);
       add(line,'span','　'+c.label+' · '+c.span+' · '+c.raw+'백만원');
-      if(sources.length===1&&row[key+'_gap'])add(line,'small','　누적 차감과 '+row[key+'_gap']+'백만원 차이 · 원인 미확인');
+      if(sources.length===1&&row[key+'_gap']){
+        const check=row.gap_checks?.[key];
+        if(!check){
+          add(line,'small','　누적 차감과 '+row[key+'_gap']+'백만원 차이 · 저장 당시 대조 원문 미포함');
+          continue;
+        }
+        const detail=add(box,'details','','rollingGap');
+        add(detail,'summary',c.label+' · 3개월 공시액과 누적 차감값의 차이 '+check.gap+'백만원');
+        const [total,prior]=check.sources;
+        add(detail,'p','누적 차감값 = ('+total.cell.raw+') − ('+prior.cell.raw+') = '+check.value.toLocaleString('ko-KR')+'백만원');
+        add(detail,'p','3개월 공시액 '+c.raw+'백만원을 사용합니다. 차이 원인은 확인되지 않았습니다.');
+        for(const r of check.sources){
+          const cell=r.cell;
+          const part=add(detail,'div','','quarterRef');
+          link(part,r.q+' 누적 · '+r.published+' 공개 · 표 '+cell.table+' 행 '+cell.row+' 열 '+cell.col,r.section.url);
+          link(part,'접수 '+r.receipt,r.main);
+          add(part,'small','본문 SHA-256 '+r.section.sha256);
+        }
+      }
     }
     add(box,'p','본문 SHA-256 '+row.sections[row.cells.sales_ytd.section].sha256,'muted');
   }

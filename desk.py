@@ -780,6 +780,19 @@ def release_notice(q, day):
 def next_quarter(q):
     return f'{int(q[:4]) + 1}Q1' if q.endswith('4') else q[:5] + str(int(q[-1]) + 1)
 
+def statement_source(rows, row, cutoff):
+    """Attach only the additional cells required to reproduce disclosed gaps."""
+    checks = {}
+    fields = {'sales': '매출', 'cost': '매출원가', 'sga': '판관비', 'profit': '영업이익'}
+    for key, label in fields.items():
+        if not row[key + '_gap']:
+            continue
+        result = quarter_evidence(rows, cutoff, row['q'], label, '3개월')
+        if not result or not result['gap_check'] or result['value'] != row[key]:
+            raise ValueError('분기 누적 차감 대조 근거가 없습니다.')
+        checks[key] = result['gap_check']
+    return dict(row, gap_checks=checks) if checks else row
+
 def project(rows, day, steps):
     if not 1 <= len(steps) <= 4:
         raise ValueError('1~4개 분기를 지정하세요.')
@@ -789,7 +802,7 @@ def project(rows, day, steps):
     anchor = visible_rows[-1]
     if anchor['sales'] <= 0 or anchor['reconciliation'] or anchor['scope'] != '연결' or (anchor['unit'] != '백만원'):
         raise ValueError('기준 손익을 확인하세요.')
-    refs = [anchor]
+    refs = [statement_source(visible_rows, anchor, day)]
     if anchor['prior_receipt']:
         if len(visible_rows) < 2 or visible_rows[-2]['receipt'] != anchor['prior_receipt']:
             raise ValueError('연간 차감 근거가 없습니다.')
@@ -849,7 +862,7 @@ def compare_path(rows, day, steps, review_day):
         if actual:
             if actual['published'] <= day.isoformat() or actual['reconciliation']:
                 raise ValueError('실적 공개 시점 또는 원문 확인 필요')
-            refs = [actual]
+            refs = [statement_source(rows, actual, review_day)]
             if actual['prior_receipt']:
                 previous = known.get(q[:4] + 'Q3')
                 if not previous or actual['prior_receipt'] != previous['receipt']:

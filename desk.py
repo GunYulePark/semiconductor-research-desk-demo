@@ -321,8 +321,15 @@ def interpret(text, day, scope):
     checks = re.sub('직전분기(?!대비)', '직전기간', checks)
     unsupported = len(metrics) > 1 or bool(re.search('총이익|원가율|증가율|비율|이익률|회전율|삼성|전분기|상반기|하반기', checks)) or (not qualitative and bool(products)) or (len(products) > 1)
     conflict = ''
-    if has('현대차|현대자동차|기아차|한미반도체|한미semi|hanmisemi|042700|samsung|sk스퀘어|sksquare|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사'):
-        conflict = '다른 기업이 언급됐습니다. SK하이닉스 지표만 따로 조회해 주세요.'
+    clarification_reason = ''
+    if has('현대차|현대자동차|기아차|한미반도체|한미semi|hanmisemi|042700|samsung|sk스퀘어|sksquare|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사|다른회사|다른기업'):
+        conflict = '다른 기업의 자료를 확인하려면 어느 발행사의 어느 기간 공시를 기준으로 삼을까요?'
+        clarification_reason = 'SK하이닉스 수치로 다른 기업의 실적을 대체할 수 없습니다. 비교할 기업의 공시 원문에서 연결·별도 범위를 먼저 확인해 주세요.'
+    elif re.search('(?<![0-9])(?!000660)[0-9]{6}(?![0-9])', text):
+        conflict = '종목코드를 확인해 주세요. SK하이닉스(000660)만 지원합니다.'
+    elif has('재고(?:자산)?회전[율률]|인벤토리회전[율률]|inventoryturnover(?!days)') and (not has('회전일수|재고일수|매출채권회전')):
+        conflict = '재고회전율을 확인할 기간과 산식은 무엇인가요?'
+        clarification_reason = '기말 재고 잔액만으로는 기간 평균을 알 수 없습니다. 분자에 쓸 항목과 평균 재고 산정 시점, 연환산 여부를 원문에서 확인해 주세요.'
     elif has('메모리사업|메모리부문') or len(details) > 1 or (detail and (not qualitative)):
         conflict = '제품·사업부 단위 직접 근거가 없습니다. 전사 수치로 대체하지 않습니다.'
     elif metric in ('매출', '영업이익', '판관비', '매출원가') and re.search('계획|목표|예산', re.sub('계획이아닌|목표가아닌|계획말고|목표말고', '', s)):
@@ -343,8 +350,6 @@ def interpret(text, day, scope):
         conflict = '조회할 연도와 분기를 하나만 지정해 주세요.'
     elif re.search('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치', checks):
         conflict = '요청한 세부 지표나 기간의 직접 근거가 없습니다. 조회 대상을 구체화해 주세요.'
-    if not conflict and re.search('(?<![0-9])(?!000660)[0-9]{6}(?![0-9])', text):
-        conflict = '종목코드를 확인해 주세요. SK하이닉스(000660)만 지원합니다.'
     if not conflict and (not unsupported) and (not ambiguous) and (not qualitative) and (metric != '미등록') and (stock or (y == 2024 and k in (2, 3))) and (not financial_wording(s, stock)):
         conflict = '기업·기간·지표를 확인할 수 없습니다. SK하이닉스의 분기와 지표만 지정해 주세요.'
     unsupported = unsupported or bool(conflict)
@@ -371,14 +376,14 @@ def interpret(text, day, scope):
     direction = re.search('증가|늘었|늘어|늘고|쌓였|쌓이|확대|상승|감소|줄었|줄어|줄고|축소|하락', s)
     rising = bool(stock and direction and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
     trend = ('증가' if rising else '감소' if direction else '정상화' if '정상화' in s else '') if stock else ''
-    return dict(metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
+    return dict(metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, clarification_reason=clarification_reason, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
 
 def recommend(q, answers, facts):
 
     def ask(rule, hypothesis, question, reason, choices=None):
         return dict(rule=rule, hypothesis=hypothesis, question=question, reason=reason, choices=choices or {})
     if q['unsupported'] or q['metric'] == '미등록':
-        return ask('U1', '해석 보류', q.get('conflict') or '확인할 전사 지표와 기간을 알려주시겠어요?', '매출, 매출원가, 판관비, 영업이익 또는 재고 장부금액을 조회합니다. 다른 지표로 대체하지 않습니다.')
+        return ask('U1', '해석 보류', q.get('conflict') or '확인할 전사 지표와 기간을 알려주시겠어요?', q.get('clarification_reason') or '매출, 매출원가, 판관비, 영업이익 또는 재고 장부금액을 조회합니다. 다른 지표로 대체하지 않습니다.')
     if q['ambiguous']:
         if not answers.base:
             return ask('P1', '매출 비교 기준 미정', '올해 추정치와 전년 확정치 중 어느 매출과 비교하셨나요?', '비교 시점에 따라 기준 금액이 달라집니다. 숫자는 저장하지 않습니다.', {'base': ['올해 추정치', '전년 확정치']})

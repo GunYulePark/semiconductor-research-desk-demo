@@ -14,7 +14,7 @@ async function verifiedText(file,expected,retry=false){
   if(hex!==expected)throw new BuildMismatch(file);
   return new TextDecoder().decode(bytes);
 }
-const initial=verifiedText('initial.json','75dd9b55dffc9a3f989ab269df4d8d6fe2039bb77c9b21686420ba87dfca7ccf').then(JSON.parse).catch(()=>null);
+const initial=verifiedText('initial.json','ecc53cee50b3bf85060a8186848a0b974b3eec183b71f3d27008b21dad9d91f5').then(JSON.parse).catch(()=>null);
 const snapshots=new Map(), readItems=new Set();
 const notice=document.getElementById('sessionInfo');
 const readyText=notice.textContent;
@@ -50,7 +50,7 @@ async function boot(retry=false){
   notice.textContent=readyText+' · 계산 엔진 준비 중…';
   if(!runtime)runtime=loadRuntime().catch(error=>{runtime=null;throw error;});
   const [py,code,raw]=await Promise.all([
-    runtime,verifiedText('desk.py','34bdb2a12caa9a268ab488be3bcad830b2938146c07ec5e663ca3a237570cc33',retry),
+    runtime,verifiedText('desk.py','79b1e3d7319517c3039ac1a124507fd112387601e1d6bddfb261e8ffe461b51b',retry),
     verifiedText('evidence.json','0b20d977aa1da8927b1bf58a6100c703600e5c377daf6049ab16cd6cbeadd40b',retry)
   ]);
   py.globals.set('raw',raw);

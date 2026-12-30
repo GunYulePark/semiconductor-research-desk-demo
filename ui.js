@@ -903,6 +903,34 @@ function acquisitionNote(entry,item){
   add(detail,'p','계약금액 '+info.eur_million+'백만 EUR × 1,000,000 × '+info.rate+'원/EUR = '+info.won+'원');
   add(detail,'p','환율·분할 지급·인도 일정 근거 · 표 1 '+info.note_row+'행 '+info.note_col+'열. 실제 취득가액과 일정은 변동될 수 있습니다.','muted');
 }
+function noticeDrafts(panel,info){
+  const prep=info.preparation;
+  if(!prep)return;
+  const day=$('day').value, agenda=info.fields.agenda;
+  const valid=q=>{
+    const c=q?.citation;
+    return c&&q.issuer===info.issuer&&q.as_of===day&&q.answer===null&&q.automatic_use===false
+      &&c.receipt===info.receipt&&c.digest===info.digest&&c.url===info.url
+      &&c.available===info.observation.available&&c.available<=day&&c.field==='agenda'
+      &&c.table===agenda.table&&c.row===agenda.row&&c.col===agenda.col
+      &&Number.isInteger(c.start)&&Number.isInteger(c.end)&&c.start>=0&&c.start<c.end
+      &&c.end<=Array.from(agenda.raw).length&&Array.from(agenda.raw).slice(c.start,c.end).join('')===c.quote;
+  };
+  if(prep.state!=='ready'||!Array.isArray(prep.questions)||!prep.questions.length||!prep.questions.every(valid)){
+    add(panel,'aside',prep.state==='collection_hold'?'수집 상태 확인 전까지 질문 보류':'기준일과 공시 근거 재검토 전까지 질문 보류','draftHold');
+    return;
+  }
+  const box=add(panel,'details','','irDrafts');
+  add(box,'summary','IR 준비 질문 '+prep.questions.length+'개 · 근거와 확인 이유');
+  add(box,'p',day+' 기준 · 검수 의제 기반 고정 질문 · 회사 답변 미확인 · 실적 자동 반영 없음','muted');
+  for(const q of prep.questions){
+    const row=add(box,'div','','filing irDraft'), c=q.citation;
+    add(row,'strong',q.question);
+    add(row,'p',q.reason);
+    add(row,'blockquote',c.quote);
+    link(row,'DART 표 '+c.table+' · '+c.row+'행 '+c.col+'번째 셀',info.url);
+  }
+}
 function noticeNote(entry,info){
   if(!info)return;
   if(!info.verified){
@@ -921,7 +949,8 @@ function noticeNote(entry,info){
   }
   add(panel,'p','표 1의 1·11행 기준 · 일정 변경 가능 · 시각과 시간대 미기재','muted');
   add(panel,'p','개최 여부와 실제 발언은 미확인입니다. 안내된 의제로 수주나 특정 고객을 확정할 수 없습니다.');
-  const detail=add(panel,'details','');
+  noticeDrafts(panel,info);
+  const detail=add(panel,'details','','noticeProof');
   add(detail,'summary','참가 대상과 예정 의제 · 공시 근거');
   const fields=info.fields;
   for(const key of ['audience','purpose','format','sponsor','agenda','start','time','location','schedule','decision','posting','webpage','related']){

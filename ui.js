@@ -884,7 +884,13 @@ async function loadWatch(mode){
 function acquisitionNote(entry,item){
   const info=item.capex;
   if(!info)return;
-  if(!info.verified){add(entry,'aside','취득 공시 원문 재검수 필요 · 금액 분석 보류');return;}
+  if(!info.verified){
+    const hold=add(entry,'aside',(info.reason||'취득 공시 원문 재검수 필요')+' · 금액 분석과 질문 보류');
+    for(const [i,url] of (info.links||[]).entries()){
+      link(add(hold,'div',''),'관련 후보 '+(i+1)+' · 동일 건 여부 미확인',url);
+    }
+    return;
+  }
   const panel=add(entry,'div','','acquisition');
   add(panel,'h3','설비투자 검토 · 실적 가정 미반영');
   add(panel,'strong','총 예상 취득가액 '+info.won+'원');

@@ -370,7 +370,8 @@ def interpret(text, day, scope):
     forecast_only = metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정|[1-4]q(?:20)?\\d{2}e|q[1-4]e|forecast|estimate')
     direction = re.search('증가|늘었|늘어|늘고|쌓였|쌓이|확대|상승|감소|줄었|줄어|줄고|축소|하락', s)
     rising = bool(stock and direction and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
-    return dict(metric=metric, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
+    trend = ('증가' if rising else '감소' if direction else '정상화' if '정상화' in s else '') if stock else ''
+    return dict(metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
 
 def recommend(q, answers, facts):
 
@@ -400,6 +401,8 @@ def recommend(q, answers, facts):
         return ask('S1', '가격 효과와 출하 효과 구분', '같은 제품 기준으로 판매단가와 출하량이 각각 얼마나 기여했나요?', '포괄손익계산서의 매출 합계만으로는 가격과 물량 효과를 분리할 수 없습니다.')
     owner, unit = (answers.owner or q['owner'], answers.unit or q['unit'])
     hypothesis = '재고 증가 원인 구분' if q['rising'] else '재고 정상화와 수요 회복의 관계 확인'
+    if not q.get('inventory_trend'):
+        hypothesis = '재고 비교 기준 확인'
     context = '공시에는 자사 장부금액이 표시됩니다. ' if facts else '조회 가능한 재고 주석이 없습니다. '
     if owner == '고객사' or unit == '수량':
         context = '자사 장부금액으로 고객사 재고나 수량을 확인할 수 없습니다. '
@@ -414,6 +417,8 @@ def recommend(q, answers, facts):
     if choices:
         return ask('I1', hypothesis, '말씀하신 재고는 ' + ', '.join(prompts) + '인가요?', context + '발언의 대상과 측정 기준을 먼저 확인합니다.', choices)
     qty = unit == '수량'
+    if not q.get('inventory_trend'):
+        return ask('I8', hypothesis, f'{owner} 재고 {unit}의 비교 기준은 직전 분기 말과 전년 동기 말 중 언제인가요?', context + '비교 시점을 정하기 전에는 증감 방향과 원인을 판단할 수 없습니다.')
     if q['rising']:
         causes = ['생산 확대', '출하 둔화'] if qty else ['수량 증가', '단가 상승']
         prompt = ' 재고 수량이 늘어난 원인은 생산 확대와 출하 둔화 중 어느 쪽인가요?' if qty else ' 재고 금액 증가에서 수량 증가와 단가 상승의 영향을 구분할 수 있나요?'
@@ -425,7 +430,7 @@ def recommend(q, answers, facts):
     if answers.cause in causes:
         follow = {'출하 증가': '최종 판매도 함께 늘었나요?', '감산': '가동률 회복 일정이 공개됐나요?', '수량 감소': '출하 증가와 감산 중 어느 쪽의 영향이 컸나요?', '평가 변동': '평가손실충당금 변동 중 환입 효과는 얼마인가요?'}
         return ask('I4', owner + ' · ' + answers.cause + ' (모의 답변)', follow[answers.cause], context + '답변의 원인을 추가로 검증해야 합니다.')
-    return ask('I2' if qty else 'I3', hypothesis, owner + (' 재고 수량 감소가 출하 증가 때문인가요, 감산 때문인가요?' if qty else ' 재고 금액 감소에서 수량 감소와 단가·평가 변동의 영향을 나눠 주시겠어요?'), context + ('생산 축소로도 수량은 줄 수 있습니다.' if qty else '평가액 변화만으로도 금액이 줄 수 있어 수요 회복을 단정할 수 없습니다.'), {'cause': causes})
+    return ask('I2' if qty else 'I3', hypothesis, ('감소를 뜻하신다면, ' if q.get('inventory_trend') == '정상화' else '') + owner + (' 재고 수량 감소가 출하 증가 때문인가요, 감산 때문인가요?' if qty else ' 재고 금액 감소에서 수량 감소와 단가·평가 변동의 영향을 나눠 주시겠어요?'), context + ('생산 축소로도 수량은 줄 수 있습니다.' if qty else '평가액 변화만으로도 금액이 줄 수 있어 수요 회복을 단정할 수 없습니다.'), {'cause': causes})
 
 OPTIONS = {'demand': ['재고 보충', '최종 판매 증가', '선구매'], 'commitment': ['수요 전망', '예약', '확정 주문'], 'shipment': ['출하 계획', '출하 실적'], 'stage': ['생산 개시', '고객 인증', '첫 출하'], 'delay': ['장비 반입', '양산 일정', '영향 미확인'], 'driver': ['판매단가', '출하량', '제품 구성']}
 
@@ -498,18 +503,39 @@ def select(q, answers, primary, items, confirmed):
             candidates[0]['excluded'] = '모의 답변으로 확인 · ' + value
             candidates.append(candidate(key + '-2', hypothesis, follow[options.index(value)], f'모의 답변 ‘{value}’의 후속 검증입니다. ' + reason, [2, 2, 1], bool(items)))
         candidates.append(candidate(key + '-3', hypothesis, '비교 기준은 전년 동기와 직전 분기 중 어느 쪽인가요?', '비교 시점이 달라지면 증감 해석도 달라집니다.', [1, 1, 2]))
-    if confirmed and topic in ('매출', '매출원가', '판관비', '영업이익'):
+    balance = topic == '재고' and (not q.get('inventory_trend')) and q.get('end') and (q.get('owner') == '자사') and (q.get('unit') == '금액')
+    if confirmed and (balance or topic in ('매출', '매출원가', '판관비', '영업이익')):
         candidates.append(candidate('published', topic, '공개 금액은 얼마인가요?', '기준 기간의 금액 확인', [2, 1, 2], True, '이미 공개된 수치 · 출처 이력 참조'))
     if topic == '재고' and (not q['unsupported']):
         for key, title in (('owner', '재고 대상'), ('unit', '금액 또는 수량')):
             resolved = getattr(answers, key) or q[key]
             if resolved:
                 candidates.append(candidate('known-' + key, title, title + ' 확인', title, [1, 2, 2], False, '발언 또는 모의 답변에서 확인 · ' + resolved))
-        if primary['rule'] not in ('I1', 'U1'):
+        if primary['rule'] not in ('I1', 'I8', 'U1'):
             candidates.append(candidate('I5', '비교 시점 확인', '비교한 재고 기준일은 언제인가요?', '기준일이 다른 잔액은 직접 비교하기 어렵습니다.', [1, 1, 2]))
+    for c in candidates:
+        rule = c['rule']
+        if c['evidence'] and confirmed:
+            if rule == 'published':
+                basis = '공개 금액'
+            elif rule in ('I4', 'I7', 'driver-2'):
+                basis = '금액 근거 있음 · 원인은 모의 답변'
+            elif topic == '재고':
+                basis = '자사 잔액 근거 · 증감 원인 미확인'
+            else:
+                basis = '금액 근거 있음 · 원인 미확인'
+        elif c['evidence']:
+            basis = '관련 자료 · 직접 근거 미확인'
+        elif rule == 'F1' and items:
+            basis = '추정 자료 · 실적 근거 아님'
+        elif rule.startswith('known-'):
+            basis = '입력 발언 또는 모의 답변'
+        else:
+            basis = '직접 근거 없음'
+        c['basis'] = basis
     selected = rank(candidates).copy()
     selected['controls'] = controls
-    selected['audit'] = [{k: c[k] for k in ('rule', 'hypothesis', 'score', 'points', 'evidence', 'excluded')} for c in candidates]
+    selected['audit'] = [{k: c[k] for k in ('rule', 'hypothesis', 'score', 'points', 'evidence', 'basis', 'excluded')} for c in candidates]
     return selected
 
 interview = NS(history=history,select=select)

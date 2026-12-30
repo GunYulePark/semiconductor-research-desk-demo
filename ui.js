@@ -230,23 +230,24 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
   const card=add(panel,'article','');
   add(card,'small','추천 질문　/　'+s.rule);add(card,'div',s.question);
   add(panel,'h3','추천 이유');add(panel,'div',s.reason);
+  add(panel,'p',s.basis,'questionBasis');
   const audit=add(panel,'details','');
   add(audit,'summary','질문 우선순위 '+s.score+'/6 · 선정 내역');
   add(audit,'p','영향도 + 가설 구분력 + 답변 가능성. 각 0~2점의 규칙 평가이며 확률이 아닙니다. 동점은 공개 근거를 우선합니다.','muted');
   for(const item of s.audit){
     const reason=item.excluded?'제외 · '+item.excluded:(item.rule===s.rule?'선정':'후순위');
-    add(audit,'div',item.rule+' · '+item.hypothesis+' · '+item.points.join('+')+' · '+reason,'muted');
+    add(audit,'div',item.rule+' · '+item.hypothesis+' · '+item.points.join('+')+' · '+reason+' · '+item.basis,'muted');
   }
   const groups={...s.choices,...s.controls};
   if(q.metric==='재고'&&!q.unsupported){
     if(!q.owner||answers.owner) groups.owner=['자사','고객사'];
     if(!q.unit||answers.unit) groups.unit=['금액','수량'];
-    if(answers.cause) groups.cause=q.rising?
+    if(answers.cause&&q.inventory_trend) groups.cause=q.rising?
       (q.unit==='수량'?['생산 확대','출하 둔화']:['수량 증가','단가 상승']):
       (q.unit==='수량'?['출하 증가','감산']:['수량 감소','평가 변동']);
   }
   if(answers.base)groups.base=['올해 추정치','전년 확정치'];
-  const labels={demand:'주문 증가 원인',commitment:'물량 확보 단계',shipment:'출하량의 성격',stage:'진행 단계',delay:'영향 단계',driver:'매출 변화 요인',owner:'대상',unit:'기준',cause:'감소 원인',base:'비교 기준'};
+  const labels={demand:'주문 증가 원인',commitment:'물량 확보 단계',shipment:'출하량의 성격',stage:'진행 단계',delay:'영향 단계',driver:'매출 변화 요인',owner:'대상',unit:'기준',cause:q.rising?'증가 원인':'감소 가정',base:'비교 기준'};
   if(Object.keys(groups).length) add($('answers'),'h3','모의 답변 · 선택 시 기록');
   for(const key of Object.keys(labels)){
     if(!groups[key])continue;

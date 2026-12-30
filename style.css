@@ -303,3 +303,5 @@ nav button.active{background:#125f5b;color:white;border-color:#125f5b}
 #applyGuided,#undoGuided{width:100%;background:#163d53;color:white}
 #applyGuided:disabled{opacity:.55;cursor:default}
 .guidedHelp{border-top:1px solid #dfe5ed;color:#475f73}
+
+.questionBasis{border-left:3px solid #307a74;background:#edf7f5;color:#194f4a;padding:6px 10px;font-size:13px}

@@ -687,15 +687,15 @@ def query(req):
         q['owner'] = req.answers.owner or q['owner']
         q['unit'] = req.answers.unit or q['unit']
         q['inventory_unmatched'] = q['owner'] == '고객사' or q['unit'] == '수량'
-    for fact in search(db, q, req.day):
-        try:
-            facts.append(connect(fact))
-        except (ValueError, OSError, IndexError):
-            continue
+    error = None
+    try:
+        facts = [connect(fact) for fact in search(db, q, req.day)]
+    except (ValueError, OSError, IndexError, KeyError, TypeError):
+        error = '공시 원문 검수 필요'
     facts.sort(key=lambda f: f['period'] != q['preferred'])
-    announcement = release.lookup(q, req.day)
-    extra = error = comparison = None
-    args = None if facts or announcement else quarter_request(q, req.text, req.day)
+    announcement = None if error else release.lookup(q, req.day)
+    extra = comparison = None
+    args = None if error or facts or announcement else quarter_request(q, req.text, req.day)
     if args:
         try:
             extra = quarter_evidence(quarter_costs.history(req.day), req.day, *args)
@@ -720,7 +720,7 @@ def query(req):
         suggestion['reason'] = error + ' · 자료 검증에 실패해 금액을 표시하지 않습니다.'
     if announcement and (not facts):
         suggestion['reason'] = '현재 회사 실적 발표의 억 원 단위 수치만 확인됩니다. 세부 효과는 추가 확인이 필요합니다.'
-    items = interview.history(q, req.day, facts, announcement)
+    items = [] if error else interview.history(q, req.day, facts, announcement)
     if extra:
         items.extend(quarter_history(extra))
     if comparison:

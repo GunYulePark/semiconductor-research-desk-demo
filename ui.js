@@ -496,6 +496,22 @@ async function loadWatch(mode){
     }
   }catch{if(ticket===watchTicket)add(watchView,'p','저장 자료 조회 실패 · 자료 버전 및 서버 확인 필요');}
 }
+function acquisitionNote(entry,item){
+  const info=item.capex;
+  if(!info)return;
+  if(!info.verified){add(entry,'aside','취득 공시 원문 재검수 필요 · 금액 분석 보류');return;}
+  const panel=add(entry,'div','','acquisition');
+  add(panel,'h3','설비투자 검토 · 실적 가정 미반영');
+  add(panel,'strong','총 예상 취득가액 '+info.won+'원');
+  add(panel,'p','IR 확인 질문 · '+info.question);
+  add(panel,'p',info.reason);
+  const detail=add(panel,'details','');
+  add(detail,'summary','공시 원문 위치 및 환산식');
+  link(detail,'DART 본문 · 표 1',item.url);
+  for(const f of info.fields)add(detail,'p',f.label+'　'+f.value+' · '+f.row+'행 '+f.col+'열');
+  add(detail,'p','계약금액 '+info.eur_million+'백만 EUR × 1,000,000 × '+info.rate+'원/EUR = '+info.won+'원');
+  add(detail,'p','환율·분할 지급·인도 일정 근거 · 표 1 '+info.note_row+'행 '+info.note_col+'열. 실제 취득가액과 일정은 변동될 수 있습니다.','muted');
+}
 function displayPublic(data,impact,day,bar,left,right){
   add(bar,'strong','실제 공시 · 보관 판본과 DART 수집본');
   button(bar,'마지막 수집 기준',()=>asOf(data.today));
@@ -518,6 +534,7 @@ function displayPublic(data,impact,day,bar,left,right){
     link(entry,item.title,item.main);
     const clock=item.published.length===10?' · DART 검색 · 시각 미확인':' KST · RSS';
     add(entry,'div',item.published.slice(0,16).replace('T',' ')+clock+' · '+item.receipt,'muted');
+    acquisitionNote(entry,item);
     if(item.version){
       const d=add(entry,'details','');
       add(d,'summary','첫 열람 구간과 수집 근거');

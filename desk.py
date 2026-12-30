@@ -252,7 +252,9 @@ def interpret(text, day, scope):
         if not k:
             y, k = (y - 1, 4)
     ambiguous = sales and has('내년|차년|다음해|익년') and has('전년|지난해|작년|전기')
-    unsupported = len(metrics) > 1 or has('총이익|원가율|증가율|비율|이익률|회전율|삼성|전분기|상반기|하반기') or (not qualitative and bool(products)) or (len(products) > 1)
+    volume = metric == '출하' and has('출하량|출하물량|출하수량|출하.*(?:성장|증가|감소|증감|늘었|줄었)')
+    checks = s.replace('전분기대비', '') if volume else s
+    unsupported = len(metrics) > 1 or bool(re.search('총이익|원가율|증가율|비율|이익률|회전율|삼성|전분기|상반기|하반기', checks)) or (not qualitative and bool(products)) or (len(products) > 1)
     conflict = ''
     if has('현대차|현대자동차|기아차|한미반도체|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사'):
         conflict = '다른 기업이 언급됐습니다. SK하이닉스 지표만 따로 조회해 주세요.'
@@ -262,7 +264,7 @@ def interpret(text, day, scope):
         conflict = '3개월과 누적 중 어느 기간을 조회할까요?'
     elif len(quarters) > 1 or len(set(years)) > 1 or (year and has('내년|차년|올해|작년|익년')):
         conflict = '조회할 연도와 분기를 하나만 지정해 주세요.'
-    elif has('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치'):
+    elif re.search('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치', checks):
         conflict = '요청한 세부 지표나 기간의 직접 근거가 없습니다. 조회 대상을 구체화해 주세요.'
     unsupported = unsupported or bool(conflict)
     if has('별도|개별|연결'):
@@ -285,7 +287,7 @@ def interpret(text, day, scope):
     forecast_only = metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정|[1-4]q(?:20)?\\d{2}e|q[1-4]e|forecast|estimate')
     direction = re.search('증가|늘었|늘어|늘고|쌓였|쌓이|확대|상승|감소|줄었|줄어|줄고|축소|하락', s)
     rising = bool(stock and direction and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
-    return dict(metric=metric, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
+    return dict(metric=metric, volume=volume, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
 
 def recommend(q, answers, facts):
 
@@ -299,6 +301,8 @@ def recommend(q, answers, facts):
         return ask('P2', answers.base + ' 기준 · 금액 미확인', '해당 기준의 공개 출처와 연결 범위를 알려주시겠어요?', '연간 기준 자료가 없습니다. 모의 답변은 회사 가이던스로 기록하지 않습니다.')
     if q.get('forecast_only'):
         return ask('F1', '증권사 전망과 회사 발표 구분', '전망의 작성 시점과 적용 가정은 무엇인가요?', '추정치 요청에는 기준일 이전의 검수된 증권사 전망만 조회합니다.')
+    if q.get('volume'):
+        return ask('Q1', '출하량 계획과 실제 출하 구분', '말씀하신 출하량은 계획인가요, 실제 출하 실적인가요?', '출하량 증감만으로 생산 단계나 최종 수요를 판단할 수 없습니다.')
     if q['metric'] in ('주문', '수주', '출하', '장비'):
         return None
     if q['metric'] != '재고' and (not facts):

@@ -277,6 +277,14 @@ def interpret(text, day, scope):
             y, k = (y - 1, 4)
     ambiguous = sales and has('내년|차년|다음해|익년') and has('전년|지난해|작년|전기')
     volume = metric == '출하' and has('출하량|출하물량|출하수량|출하.*(?:성장|증가|감소|증감|늘었|줄었)')
+    stage_only = metric == '출하' and has('첫출하|초도출하|양산|인증')
+    shipment_basis = ''
+    if metric == '출하' and (not stage_only):
+        plan = has('출하(?:량|물량|수량)?(?:은|는|의)?계획|계획출하량|출하량.{0,12}계획(?:하고|중)')
+        actual = has('실제출하|출하(?:량|물량|수량)?(?:은|는|의)?실적|실현출하량')
+        volume = volume or plan or actual
+        if (plan or actual) and (not has('아니|아닌|말고|인지|인가|여부|대비계획|계획대비')) and (not (has('계획') and has('실제|실적'))):
+            shipment_basis = '출하 계획' if plan else '출하 실적'
     checks = s.replace('전분기대비', '') if volume else s
     unsupported = len(metrics) > 1 or bool(re.search('총이익|원가율|증가율|비율|이익률|회전율|삼성|전분기|상반기|하반기', checks)) or (not qualitative and bool(products)) or (len(products) > 1)
     conflict = ''
@@ -317,7 +325,7 @@ def interpret(text, day, scope):
     forecast_only = metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정|[1-4]q(?:20)?\\d{2}e|q[1-4]e|forecast|estimate')
     direction = re.search('증가|늘었|늘어|늘고|쌓였|쌓이|확대|상승|감소|줄었|줄어|줄고|축소|하락', s)
     rising = bool(stock and direction and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
-    return dict(metric=metric, volume=volume, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
+    return dict(metric=metric, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
 
 def recommend(q, answers, facts):
 
@@ -384,6 +392,8 @@ def history(q, day, facts, announcement):
     items = []
     if q['ambiguous'] or q['unsupported'] or q.get('product_detail'):
         return items
+    if q['metric'] == '출하' and (q['end'] is None or q.get('stage_only') or q.get('shipment_basis') == '출하 실적'):
+        return items
     items.extend(ir_history.related(q, day))
     if q['metric'] == '출하' and q['scope'] == '연결' and (q['end'] == '2024-09-30') and (q['product'] in ('DRAM', 'NAND')):
         key = q['product'] + ' 출하'
@@ -421,12 +431,15 @@ def select(q, answers, primary, items, confirmed):
         first['choices'] = primary['choices']
         candidates.append(first)
     if primary and primary['rule'] == 'Q1':
-        controls['shipment'] = OPTIONS['shipment']
-        value = answers.shipment
-        if value in controls['shipment']:
-            candidates[0]['excluded'] = '모의 답변으로 구분 · ' + value
+        stated = q.get('shipment_basis')
+        if not stated:
+            controls['shipment'] = OPTIONS['shipment']
+        value = stated or answers.shipment
+        if value in OPTIONS['shipment']:
+            origin = '입력 발언' if stated else '모의 답변'
+            candidates[0]['excluded'] = origin + '으로 구분 · ' + value
             plan = value == '출하 계획'
-            candidates.append(candidate('Q2' if plan else 'Q3', value + ' · 모의 답변', '계획의 비교 기준은 직전 분기 실적인가요, 기존 계획인가요?' if plan else '실제 출하 변화가 고객의 최종 판매 흐름과 일치하나요?', '비교 기준이 다르면 같은 계획도 증감 방향이 달라질 수 있습니다.' if plan else '고객의 재고 조정도 출하에 영향을 줍니다. 모의 답변은 공개 실적 근거가 아닙니다.', [2, 2, 1]))
+            candidates.append(candidate('Q2' if plan else 'Q3', value + ' · ' + origin, '계획의 비교 기준은 직전 분기 실적인가요, 기존 계획인가요?' if plan else '실제 출하 변화가 고객의 최종 판매 흐름과 일치하나요?', '비교 기준이 다르면 같은 계획도 증감 방향이 달라질 수 있습니다.' if plan else '고객의 재고 조정도 출하에 영향을 줍니다. ' + origin + '은 공개 실적 근거가 아닙니다.', [2, 2, 1]))
     if topic in TOPICS and (not primary or primary['rule'] == 'S1'):
         key, hypothesis, prompt, reason, follow = TOPICS[topic]
         options = OPTIONS[key]

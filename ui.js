@@ -97,6 +97,41 @@ function alignEvidence(){
 $('closeSource').onclick=()=>$('sourceDialog').close();
 $('sourceDialog').onclose=()=>$('detailBody').replaceChildren();
 window.addEventListener('resize',alignEvidence);
+function checkedCell(root,f){
+  const text=node=>node?.textContent.trim().replace(/\s+/g,' ');
+  const tables=root.querySelectorAll('table'), hits=root.querySelectorAll('#hit');
+  if(tables.length!==2||hits.length!==1||f.unit!=='백만원')return false;
+  const [head,data]=tables, row=data.rows[f.r], hit=hits[0];
+  if(!row||row.cells[f.c]!==hit||text(row.cells[0])!==f.row_name||text(hit)!==f.raw)return false;
+  const last=head.rows[head.rows.length-1];
+  if(!last||text(last.cells[last.cells.length-1])!=='(단위 : 백만원)')return false;
+  const amount=Number(f.raw.replaceAll(',',''));
+  if(!Number.isSafeInteger(amount)||(amount/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})!==f.eok)return false;
+  // Only these two reviewed filings supply inline DART tables.
+  const half=f.kind==='반기보고서';
+  if(!half&&f.kind!=='분기보고서')return false;
+  if(f.receipt!==(half?'20240814001887':'20241114001712')||
+     f.published!==(half?'2024-08-14':'2024-11-14')||
+     f.version!==(half?'10066642':'10183643')||
+     !f.url?.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+f.receipt+'&dcmNo='+f.version+'&eleId='+f.sid+'&'))return false;
+  const periodEnd=f.period==='전기말'?'2023-12-31':half?'2024-06-30':'2024-09-30';
+  if(f.end!==periodEnd||f.published>$('day').value)return false;
+  if(f.scope!==({'21':'연결','32':'연결','60':'별도','70':'별도'})[f.sid])return false;
+  if(['21','60'].includes(f.sid)){
+    const period=text(data.rows[1]?.cells[f.c-1]);
+    const heading=text(data.rows[0]?.cells[1]);
+    return f.tbl===1&&[1,2].includes(f.c)&&period===f.period&&
+      heading+' · '+period===f.col_name&&text(head).includes(f.end.replaceAll('-','.'))&&
+      f.start===(period==='누적'?f.end.slice(0,4)+'-01-01':f.end.slice(0,4)+(half?'-04-01':'-07-01'));
+  }
+  return ['32','70'].includes(f.sid)&&f.tbl===(f.period==='전기말'?5:2)&&f.c===3&&
+    text(last.cells[0])===f.period&&f.period+' · '+text(data.rows[0]?.cells[f.c])===f.col_name;
+}
+function rejectCell(){
+  for(const key of ['viewer','timeline','announcement','panel','answers','facts','detailBody'])$(key).replaceChildren();
+  $('state').textContent='검증 실패';
+  add($('facts'),'p','원문 위치와 표시 정보 불일치 · 금액 표시 보류');
+}
 function enlargeFact(f){
   const d=$('sourceDialog'),body=$('detailBody');
   body.replaceChildren();
@@ -110,7 +145,7 @@ function enlargeFact(f){
   const paper=add(body,'div','','paper');
   const clone=$('viewer').querySelector('.paper').cloneNode(true);
   const hit=clone.querySelector('#hit');
-  if(!hit)return;
+  if(!checkedCell(clone,f)){rejectCell();return;}
   hit.removeAttribute('id');hit.classList.add('verifiedCell');
   hit.setAttribute('aria-describedby','cellCaption');
   paper.replaceChildren(...clone.childNodes);
@@ -134,8 +169,7 @@ function openFact(f,index){
   add(v,'p',f.row_name+'  /  '+f.col_name+'  /  '+f.unit);
   const paper=add(v,'div','','paper');
   paper.innerHTML=f.html;
-  const hit=paper.querySelector('#hit');
-  if(!hit || hit.textContent.trim()!==f.raw){paper.textContent='위치 미확인';return;}
+  if(!checkedCell(paper,f)){rejectCell();return;}
   alignEvidence();
   add(v,'p','표 '+(f.tbl+1)+' · '+(f.r+1)+'행 '+(f.c+1)+'열 (머리글 포함)　|　백만원 ÷ 100 = 억 원','muted');
   const details=add(v,'details','','muted');
@@ -171,6 +205,11 @@ function showQuarter(row){
 }
 
 function render({intent:q,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
+  for(const fact of facts){
+    const template=document.createElement('template');
+    template.innerHTML=fact.html;
+    if(!checkedCell(template.content,fact)){rejectCell();return;}
+  }
   if(announcement){
     const a=$('announcement');
     const link=add(a,'a','회사 발표 ↗');

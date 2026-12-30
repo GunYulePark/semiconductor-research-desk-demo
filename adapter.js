@@ -25,26 +25,46 @@ function tabSnapshot(item){
   }
   return {...item,today:latest};
 }
-notice.textContent=readyText+' · 계산 엔진 준비 중…';
+notice.setAttribute('role','status');
+let runtime;
+async function loadRuntime(){
+  if(typeof loadPyodide!=='function'){
+    const script=document.createElement('script');
+    script.src='https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js';
+    const loaded=new Promise((ok,fail)=>{script.onload=ok;script.onerror=fail;});
+    document.head.append(script);
+    try{await loaded;}catch(error){script.remove();throw error;}
+  }
+  return loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/'});
+}
 async function boot(){
-  const script=document.createElement('script');
-  script.src='https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js';
-  const loaded=new Promise((ok,fail)=>{script.onload=ok;script.onerror=fail;});
-  document.head.append(script);
+  notice.textContent=readyText+' · 계산 엔진 준비 중…';
+  if(!runtime)runtime=loadRuntime().catch(error=>{runtime=null;throw error;});
   const [py,code,raw]=await Promise.all([
-    loaded.then(()=>loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.27.7/full/'})),
-    resource('desk.py').then(r=>r.text()),resource('evidence.json').then(r=>r.text())
+    runtime,resource('desk.py').then(r=>r.text()),resource('evidence.json').then(r=>r.text())
   ]);
   py.globals.set('raw',raw);
   py.runPython(code+'\ndata=json.loads(raw)');
+  const call=py.globals.get('dispatch');
   notice.textContent=readyText;
-  return py.globals.get('dispatch');
+  return call;
 }
-const engine=boot().catch(e=>{
-  console.error(e);
-  notice.textContent='계산 엔진 로드 실패 · 인터넷 연결을 확인한 뒤 새로고침하세요. 정적 자료는 조회할 수 있습니다.';
+function unavailable(error){
+  console.error(error);
+  notice.textContent=readyText+' · 계산 엔진 로드 실패. 전망 비교와 공시 조회는 가능합니다. ';
+  const retry=document.createElement('button');
+  retry.textContent='계산 엔진 다시 연결';
+  retry.onclick=async()=>{
+    retry.disabled=true;
+    engine=boot().catch(unavailable);
+    if(!await engine)return;
+    if(!document.querySelector('main').hidden)refresh();
+    else notice.textContent=readyText+' · 연결 복구 완료. 필요한 계산을 다시 실행하세요.';
+  };
+  notice.append(retry);
   return null;
-});
+}
+let engine=boot().catch(unavailable);
 const cancelVoice=()=>{};
 async function deskFetch(url,opts={}){
   const u=new URL(url,location.href), path=u.pathname;

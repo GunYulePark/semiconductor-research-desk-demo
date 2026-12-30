@@ -42,6 +42,16 @@
 <label for="memo">모의 발언</label>
 <textarea id="memo" maxlength="1000" placeholder="발언을 입력하세요">이번 3분기 매출 수준</textarea>
 <div class="line"><select id="scope" aria-label="기본 재무제표"><option>연결</option><option>별도</option></select><button id="save">발언 기록 ＋</button></div>
+<details id="guidedQuery">
+<summary>분기 실적을 직접 선택</summary>
+<p class="muted">SK하이닉스 연결 공시만 조회합니다. 기준일은 그대로 두고 모의 발언을 새 질문으로 바꿉니다.</p>
+<div class="guidedFields">
+<label>결산 분기<select id="guidedQuarter"><option value="">분기 선택</option></select></label>
+<label>조회 항목<select id="guidedMetric"><option value="">항목 선택</option></select></label>
+</div>
+<button id="applyGuided" disabled>새 질문 조회</button>
+</details>
+<button id="undoGuided" hidden>이전 발언과 답변 복원</button>
 
 <h3>시연 예문</h3><div id="samples"></div>
 <h3>발언 기록 <small id="count"></small></h3><div id="log"></div>

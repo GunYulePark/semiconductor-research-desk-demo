@@ -294,3 +294,12 @@ nav button.active{background:#125f5b;color:white;border-color:#125f5b}
 .quarterRef{padding:10px 0;border-top:1px solid #dfe5ed;overflow-wrap:anywhere}
 .quarterRef summary{cursor:pointer;font-weight:600}
 .quarterRef a,.quarterRef small{display:block;margin-top:8px}
+
+#guidedQuery{margin:12px 0;padding:10px;background:#f2f7f8;border-radius:8px}
+#guidedQuery summary{cursor:pointer;font-weight:600;color:#12655e}
+.guidedFields{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.guidedFields label{flex:1 1 112px}
+.guidedFields select{display:block;width:100%;padding:7px 4px;margin-top:3px}
+#applyGuided,#undoGuided{width:100%;background:#163d53;color:white}
+#applyGuided:disabled{opacity:.55;cursor:default}
+.guidedHelp{border-top:1px solid #dfe5ed;color:#475f73}

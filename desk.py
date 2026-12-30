@@ -239,6 +239,13 @@ def periods(text):
         quarters.append(int(m.group('q') or m.group('number')))
         return ' '
     raw = re.sub('(?<!\\d)(?:(?P<prefix>(?:20)?\\d\\d)년?\\s*q(?P<q>[1-4])|(?P<number>[1-4])q\\s*(?P<suffix>(?:20)?\\d\\d))(?!\\d)', pair, raw)
+
+    def trailing_year(m):
+        year = m.group(2)
+        years.append(int(year) if len(year) == 4 else 2000 + int(year))
+        quarters.append(int(m.group(1)))
+        return ' '
+    raw = re.sub('(?<![a-z0-9])q([1-4])\\s+(?:fy\\s*)?((?:20)?\\d\\d)(?!\\d|개월|월|일|%|억|원)', trailing_year, raw)
     years.extend((int(y) for y in re.findall('(?<!\\d)(20\\d\\d)(?!\\d)', raw)))
     raw = re.sub('(?<!\\d)20\\d\\d(?!\\d)', ' ', raw)
     years.extend((2000 + int(y) for y in re.findall('(?<!\\d)(\\d\\d)년', raw)))
@@ -270,6 +277,8 @@ def interpret(text, day, scope):
     years, quarters = periods(text)
     year = years[0] if years else None
     offset = 1 if has('내년|차년|다음해|익년') else -1 if has('작년|지난해|전년') else 0
+    if has('재작년'):
+        offset = -2
     y = year or day.year + offset
     k = quarters[0] if quarters else None
     if not k and has('이번분기|직전분기|지난분기'):
@@ -287,6 +296,7 @@ def interpret(text, day, scope):
         if (plan or actual) and (not has('아니|아닌|말고|인지|인가|여부|대비계획|계획대비')) and (not (has('계획') and has('실제|실적'))):
             shipment_basis = '출하 계획' if plan else '출하 실적'
     checks = s.replace('전분기대비', '') if volume else s
+    checks = re.sub('직전분기(?!대비)', '직전기간', checks)
     unsupported = len(metrics) > 1 or bool(re.search('총이익|원가율|증가율|비율|이익률|회전율|삼성|전분기|상반기|하반기', checks)) or (not qualitative and bool(products)) or (len(products) > 1)
     conflict = ''
     if has('현대차|현대자동차|기아차|한미반도체|한미semi|hanmisemi|042700|samsung|sk스퀘어|sksquare|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사'):
@@ -301,6 +311,10 @@ def interpret(text, day, scope):
         conflict = '연결과 별도 중 어느 범위를 조회할까요?'
     elif has('누적|누계') and has('3개월|당분기'):
         conflict = '3개월과 누적 중 어느 기간을 조회할까요?'
+    elif has('직전분기|이번분기|지난분기') and (year or quarters or offset or has('올해|금년') or (len(re.findall('직전분기|이번분기|지난분기', s)) > 1)):
+        conflict = '상대 분기와 다른 기간을 함께 지정할 수 없습니다.'
+    elif quarters and has('연간|내후년|후년|전전년|다다음해|[1-4](?:분기|q)?[~∼〜–—-](?:q)?[1-4](?:분기|q)'):
+        conflict = '하나의 분기와 연도를 지정해 주세요.'
     elif len(quarters) > 1 or len(set(years)) > 1 or (year and has('내년|차년|올해|작년|익년|지난해|전년|금년|다음해')):
         conflict = '조회할 연도와 분기를 하나만 지정해 주세요.'
     elif re.search('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치', checks):
@@ -536,8 +550,10 @@ def quarter_request(q, text, day):
     if metric not in ('매출', '매출원가', '판관비', '영업이익', '재고') or q['scope'] != '연결' or any((q.get(k) for k in ('unsupported', 'conflict', 'ambiguous', 'forecast_only', 'product', 'product_detail', 'inventory_unmatched'))) or (q['owner'] == '고객사') or (q['unit'] == '수량'):
         return None
     s = re.sub('(?<!\\d)000660(?!\\d)', ' ', text.lower())
+    s = re.sub('(?<![a-z0-9])q([1-4])\\s+(?:fy\\s*)?((?:20)?\\d\\d)(?!\\d|개월|월|일|%|억|원)', '\\2q\\1', s)
+    s = re.sub('([1-4])\\s*분기\\s*((?:20)?\\d\\d)년', '\\2년\\1분기', s)
     s = re.sub('\\s+', '', s)
-    match = re.search('(?:(?:fy)?((?:20)?\\d\\d)년?|올해|금년|작년|지난해)?(?:q([1-4])|([1-4])분기|([1-4])q((?:20)?\\d\\d)?)|(?:이번|직전|지난)분기', s)
+    match = re.search('(?:(?:fy)?((?:20)?\\d\\d)년?|올해|금년|재작년|작년|지난해)?(?:q([1-4])|([1-4])분기|([1-4])q((?:20)?\\d\\d)?)|(?:이번|직전|지난)분기', s)
     if not match:
         return None
     prefix, a, b, c, suffix = match.groups()
@@ -548,6 +564,8 @@ def quarter_request(q, text, day):
         n = int(a or b or c)
         if prefix or suffix:
             year = 2000 + int((prefix or suffix)[-2:])
+        elif match[0].startswith('재작년'):
+            year -= 2
         elif match[0].startswith(('작년', '지난해')):
             year -= 1
     else:

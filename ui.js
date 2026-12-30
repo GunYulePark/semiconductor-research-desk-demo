@@ -434,6 +434,17 @@ function rollingReview(parent,day,steps){
           const tr=predRow(body,[row.q,name,amount(row.simulation[field]),amount(row.actual[field]),amount(row.difference[field])]);
           if(field==='profit')tr.className='total';
         }
+        const detail=add(area,'details','','actualBridge');
+        add(detail,'summary',row.q+' 영업이익 차이 분해 · 백만원');
+        const bridge=row.bridge;
+        if(bridge.available){
+          const factors=predTable(detail,['매출 효과','원가율 효과','판관비 효과','실제 − 모의']);
+          const e=bridge.effects;
+          predRow(factors,[e.sales,e.cost_rate,e.sga,bridge.total].map(amount));
+          add(detail,'p','모의 원가율 '+amount(bridge.simulated_rate_pct)+'% → 실제 원가율 '+amount(bridge.actual_rate_pct)+'%');
+          add(detail,'p','매출 효과 = 매출 차이 × (1 − 모의 원가율). 원가율 효과 = 실제 매출 × (모의 원가율 − 실제 원가율). 판관비 효과 = 모의 판관비 − 실제 판관비.','muted');
+          add(detail,'p','매출과 원가율이 함께 변한 효과는 원가율에 포함했습니다. 실제 단가·출하량별 기여도는 미확인입니다.','muted');
+        }else add(detail,'p',bridge.reason);
         rollingSources(area,row.sources,row.q+' 실제 공시 및 원문 셀');
       }
     }catch{if(call===version)add(area,'aside','결과 비교 실패 · 기준일과 자료를 확인하세요.');}

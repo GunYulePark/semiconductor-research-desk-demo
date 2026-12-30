@@ -534,6 +534,20 @@ def project(rows, day, steps):
         projection.append(dict(q=q, timing=release_notice(q, day), assumptions=step, price_index=price * 100, volume_index=volume * 100, cost_rate_pct=rate * 100, values=values, delta=delta, profit_bridge=bridge))
     return dict(available=True, mode='simulation', formula='consolidated-index-v1', day=day, anchor_q=anchor['q'], anchor_sources=refs, base=base, unit='백만원', scope='연결', projection=projection)
 
+def profit_difference(simulated, actual):
+    """Sequential decomposition. Reprice sales at simulated margin before changing costs."""
+    sales = D(actual['sales'])
+    base = simulated['sales']
+    if sales <= 0 or base <= 0:
+        return dict(available=False, reason='매출이 0 이하인 경우 원가율 비교를 보류합니다.')
+    current_rate = D(actual['cost']) / sales
+    base_rate = simulated['cost'] / base
+    effects = {'sales': (sales - base) * (1 - base_rate), 'cost_rate': sales * (base_rate - current_rate), 'sga': simulated['sga'] - D(actual['sga'])}
+    gap = D(actual['profit']) - simulated['profit']
+    if abs(sum(effects.values()) - gap) > D('0.000001'):
+        raise ValueError('사후 손익 차이 분해 불일치')
+    return dict(available=True, formula='sales-first-v1', effects=effects, total=gap, simulated_rate_pct=base_rate * 100, actual_rate_pct=current_rate * 100, price_effect=None, volume_effect=None)
+
 def compare_path(rows, day, steps, review_day):
     if review_day < day:
         raise ValueError('결과 확인일은 모의 기준일 이후로 지정하세요.')
@@ -545,7 +559,7 @@ def compare_path(rows, day, steps, review_day):
     for step in path['projection']:
         q = step['q']
         actual = known.get(q)
-        row = dict(q=q, simulation=step['values'], timing=step['timing'], actual=None, difference=None, sources=[], status='unavailable')
+        row = dict(q=q, simulation=step['values'], timing=step['timing'], actual=None, difference=None, bridge=None, sources=[], status='unavailable')
         if actual:
             if actual['published'] <= day.isoformat() or actual['reconciliation']:
                 raise ValueError('실적 공개 시점 또는 원문 확인 필요')
@@ -557,7 +571,7 @@ def compare_path(rows, day, steps, review_day):
                 refs.insert(0, previous)
             values = {key: actual[key] for key in step['values']}
             difference = {key: D(value) - step['values'][key] for key, value in values.items()}
-            row.update(actual=values, difference=difference, sources=refs, status='reported')
+            row.update(actual=values, difference=difference, sources=refs, status='reported', bridge=profit_difference(step['values'], values))
         matched.append(row)
     return dict(available=True, mode='retrospective_simulation', day=day, review_day=review_day, anchor_q=path['anchor_q'], unit=path['unit'], rows=matched)
 

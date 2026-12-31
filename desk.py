@@ -60,6 +60,9 @@ def run_browser(path,payload):
         return interim_result(day, params.get("basis","collected"), data["interim"])
     if path=="/evidence/search":
         docs=[doc for doc in data["sources"] if doc["available"]<=day.isoformat()]
+        direct=filing_search(day,params["text"],params.get("issuer",""),sorted({doc["issuer"] for doc in docs}))
+        if direct is not None:
+            return direct
         scoped=reviewed_scope(docs,params["text"])
         return dict(mode="bm25",items=review_candidates(rank_sources(scoped,params["text"],day.isoformat(),params.get("issuer","")),params["text"]),
                     issuers=sorted({doc["issuer"] for doc in docs}))
@@ -1330,6 +1333,53 @@ def preliminary_result(day, basis, releases, regular):
                 filed['difference'][key] = actual['value'] - cell['value']
         rows.append(dict(item, ready=ready.isoformat(), filed=filed))
     return dict(day=day.isoformat(), basis=basis, timezone='Asia/Seoul', precision='day', issuer='SK하이닉스', scope='연결', unit='백만원', rows=rows)
+
+def filing_search(day, text, issuer, issuers):
+    compact = re.sub('\\s+', '', text.lower())
+    if not re.search('잠정|정기보고서|분기보고서|반기보고서', compact):
+        return None
+    if not re.search('2026|26년|26q[1-4]|[1-4]q26', compact):
+        return None
+
+    def result(status, items=None):
+        return dict(mode='filing_cell', status=status, items=items or [], issuers=issuers)
+    if issuer and issuer != 'SK하이닉스':
+        return result('issuer_mismatch')
+    qualifiers = re.findall('잠정(?:치|실적)?|정기보고서|분기보고서|반기보고서', compact)
+    if len(qualifiers) != 1 or re.search('말고|제외|아닌|비교|확정|차이|전망|추정', compact):
+        return result('clarify')
+    provisional = qualifiers[0].startswith('잠정')
+    cleaned = re.sub('잠정\\s*(?:치|실적(?:\\s*중)?)?|(?:정기|분기|반기)\\s*보고서', ' ', text)
+    cleaned = re.sub('공정\\s*공시', '공시', cleaned)
+    intent = interpret(cleaned, day, '연결')
+    args = quarter_request(intent, cleaned, day)
+    if not args or args[0] not in ('2026Q1', '2026Q2', '2026Q3'):
+        return result('unsupported')
+    q, metric, span = args
+    if qualifiers[0] == '반기보고서' and q != '2026Q2' or (qualifiers[0] == '분기보고서' and q == '2026Q2'):
+        return result('document_mismatch')
+    if provisional:
+        if metric not in ('매출', '영업이익') or span != '3개월' or re.search('누계|누적', compact):
+            return result('unsupported')
+        snapshot = preliminary_result(day, 'published', preliminary.reviewed(), interim_result(day, 'published', []))
+        row = next((r for r in snapshot['rows'] if r['q'] == q), None)
+        if not row:
+            return result('not_visible')
+        cell = row['cells']['sales' if metric == '매출' else 'profit']
+        digest, ready = (row['sha256'], row['ready'])
+        kind = '잠정 공시'
+    else:
+        report = interim_view.ir_result(interim_view.view(day, 'published'), day, *args)
+        if not report:
+            return result('not_visible')
+        row, = report['sources']
+        cell = row['cell']
+        if cell['link'] != target(q, row['section'], cell):
+            raise ValueError('정기 공시 원문 위치 불일치')
+        digest, ready = (row['section']['sha256'], report['collected'])
+        kind = '반기보고서' if q == '2026Q2' else '분기보고서'
+    item = dict(key='cell-' + row['receipt'] + '-' + metric + '-' + span, issuer='SK하이닉스', kind='DART 연결 · ' + kind, title=q + ' ' + metric + ' ' + span, excerpt='', cell=cell, receipt=row['receipt'], url=cell['link'], unit='백만원', locator=f"표 {cell['table']} · {cell['row']}행 {cell['col']}열", published=row['published'], available=ready[:10], collected=ready, basis='published', digest=digest, digest_scope='원문', warning='잠정치 · 결산 시 변경 가능' if provisional else '', matches=[q, metric, kind], cautions=[], automatic_use=False)
+    return result('verified', [item])
 
 preliminary=NS(reviewed=lambda:data['preliminary'])
 

@@ -2640,6 +2640,40 @@ async function loadSectors(){
   let ticket=0;
   const hybrid=$('hybridSearch');
   if(hybrid)hybrid.onchange=search;
+  function showFiling(result,day,chosen){
+    const reasons={
+      issuer_mismatch:'선택한 발행처와 공시 회사가 다릅니다.',
+      clarify:'한 분기와 지표 하나를 지정하고 잠정 공시와 정기보고서를 구분하세요.',
+      unsupported:'검수 범위 밖입니다. 예시 · 2026Q1 잠정 매출, 2026Q2 반기보고서 영업이익',
+      document_mismatch:'2분기는 반기보고서, 1·3분기는 분기보고서를 선택하세요.',
+      not_visible:'기준일까지 공개된 해당 공시 셀이 없습니다.'
+    };
+    if(result.status!=='verified'){
+      if(result.items.length||!Object.hasOwn(reasons,result.status))throw Error();
+      status.textContent=reasons[result.status];
+      return;
+    }
+    if(result.items.length!==1)throw Error();
+    const item=result.items[0],cell=item.cell,q=item.title.split(' ')[0];
+    const source=item.url.split('#')[0],published=item.published;
+    if(item.issuer!=='SK하이닉스'||(chosen&&chosen!==item.issuer)||!/^2026Q[123]$/.test(q)||
+       !/^\d{14}$/.test(item.receipt)||item.receipt.slice(0,8)!==published.replaceAll('-','')||published>day||
+       item.basis!=='published'||item.automatic_use!==false||item.unit!=='백만원'||
+       !source.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+item.receipt+'&dcmNo=')||
+       !Number.isSafeInteger(cell.value)||cell.raw!==cell.value.toLocaleString('en-US')||
+       cell.link!==item.url||quarterCellUrl(q,{url:source},cell)!==item.url||
+       item.available!==item.collected.slice(0,10)||!/^[a-f0-9]{64}$/.test(item.digest))throw Error();
+    status.textContent='검수 공시 1건 · 금액을 누르면 DART 원문 셀이 열립니다.';
+    const card=add(rows,'div','','lookupItem filingCell');
+    add(card,'strong',item.issuer+' · '+item.kind);
+    add(card,'div',item.title);
+    link(card,cell.raw+' 백만원',item.url);
+    if(item.warning)add(card,'aside',item.warning);
+    add(card,'p',published+' 공시일 기준 사후 재구성 · 원문 확보 '+collectionStamp(item.collected),'muted');
+    const proof=add(card,'details','');
+    add(proof,'summary','접수 '+item.receipt+' · '+item.locator);
+    add(proof,'p','원문 SHA-256 '+item.digest,'muted');
+  }
   function clear(){
     ticket++;
     rows.replaceChildren();
@@ -2657,6 +2691,11 @@ async function loadSectors(){
       const chosen=issuer.value;
       issuer.replaceChildren(new Option('전체 발행처',''),...result.issuers.map(v=>new Option(v,v)));
       issuer.value=chosen;
+      if(result.mode==='filing_cell'){
+        showFiling(result,day,chosen);
+        modal.scrollTop=0;
+        return;
+      }
       status.textContent=result.items.length?'관련 후보 '+result.items.length+'건 · 검색어 일치 순 · 최대 5건':'일치하는 공개 근거가 없습니다.';
       if(result.status==='model_unavailable')status.textContent='로컬 AI 모델을 사용할 수 없어 어휘 검색으로 전환했습니다. '+status.textContent;
       if(result.mode==='hybrid'){
@@ -2695,11 +2734,11 @@ async function loadSectors(){
       }
       modal.scrollTop=0;
     }catch{
-      if(id===ticket)status.textContent='검색 실패 · 자료 또는 계산 엔진 상태를 확인하세요.';
+      if(id===ticket){rows.replaceChildren();status.textContent='검색 실패 · 자료 또는 계산 엔진 상태를 확인하세요.';}
     }
   }
   $('openLookup').onclick=()=>{
-    $('lookupDay').textContent=$('day').value+' KST 기준 · 검수한 공개 자료에서 어휘로 찾습니다. 후보는 자동 반영하지 않습니다. 경고가 없어도 발행처·대상·기간을 확인하세요.';
+    $('lookupDay').textContent=$('day').value+' KST 기준 · 공시 검색 예시 · 2026Q3 잠정 매출, 2026Q3 정기보고서 영업이익. 그 외에는 검수 자료에서 어휘로 찾습니다. 후보는 자동 반영하지 않습니다. 경고가 없어도 발행처·대상·기간을 확인하세요.';
     input.value=$('memo').value.slice(0,500);
     issuer.replaceChildren(new Option('전체 발행처',''));
     modal.showModal(); input.focus(); input.select(); search();

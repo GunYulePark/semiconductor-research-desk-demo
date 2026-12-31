@@ -2640,6 +2640,31 @@ async function loadSectors(){
   let ticket=0;
   const hybrid=$('hybridSearch');
   if(hybrid)hybrid.onchange=search;
+  const examples=document.createElement('div');
+  examples.id='lookupExamples';
+  examples.className='line';
+  examples.setAttribute('role','group');
+  examples.setAttribute('aria-label','SK하이닉스 공시 검색 예시');
+  $('lookupForm').after(examples);
+  function showExamples(){
+    examples.replaceChildren();
+    if(issuer.value&&issuer.value!=='SK하이닉스')return;
+    const day=$('day').value;
+    const groups=[
+      [['2026-10-28','2026Q3 잠정 매출'],['2026-07-29','2026Q2 잠정 매출'],['2026-04-23','2026Q1 잠정 매출']],
+      [['2026-11-16','2026Q3 정기보고서 매출'],['2026-08-14','2026Q2 반기보고서 매출'],
+       ['2026-05-15','2026Q1 분기보고서 매출'],['2024-11-14','2024Q3 분기보고서 매출'],
+       ['2024-08-14','2024Q2 반기보고서 매출'],['2024-05-16','2024Q1 분기보고서 매출'],
+       ['2022-05-16','2022Q1 분기보고서 매출'],['2021-05-17','2021Q1 분기보고서 매출']],
+      [['2024-03-19','2023Q4 사업보고서 영업이익'],['2022-03-22','2021Q4 사업보고서 영업이익']]
+    ];
+    for(const options of groups){
+      const choice=options.find(([published])=>published<=day);
+      if(!choice)continue;
+      const text=choice[1];
+      button(examples,text,()=>{input.value=text;search();}).type='button';
+    }
+  }
   function showHistorical(item,day,chosen){
     const e=item.evidence, refs=quarterRefs(e), gap=e.gap_check;
     const calc=e.method==='annual_less_q3_ytd', fmt=n=>n.toLocaleString('en-US');
@@ -2681,7 +2706,7 @@ async function loadSectors(){
     const reasons={
       issuer_mismatch:'선택한 발행처와 공시 회사가 다릅니다.',
       clarify:'한 분기와 지표 하나를 지정하고 잠정 공시와 정기보고서를 구분하세요.',
-      unsupported:'검수 범위 밖입니다. 예시 · 2026Q1 잠정 매출, 2023년 사업보고서 영업이익',
+      unsupported:'검수 범위 밖입니다. 보고서 종류와 분기, 지표 하나를 입력하세요.',
       document_mismatch:'2분기는 반기보고서, 4분기는 사업보고서, 1·3분기는 분기보고서를 선택하세요.',
       not_visible:'기준일까지 공개된 해당 공시 셀이 없습니다.'
     };
@@ -2776,13 +2801,14 @@ async function loadSectors(){
     }
   }
   $('openLookup').onclick=()=>{
-    $('lookupDay').textContent=$('day').value+' KST 기준 · 공시 검색 예시 · 2026Q3 잠정 매출, 2026Q3 정기보고서 영업이익. 그 외에는 검수 자료에서 어휘로 찾습니다. 후보는 자동 반영하지 않습니다. 경고가 없어도 발행처·대상·기간을 확인하세요.';
+    $('lookupDay').textContent=$('day').value+' KST 기준 · SK하이닉스 공시는 분기·보고서·지표로 검색하세요. 검색 결과는 자동 반영하지 않습니다. 발행처·대상·기간을 확인하세요.';
     input.value=$('memo').value.slice(0,500);
     issuer.replaceChildren(new Option('전체 발행처',''));
+    showExamples();
     modal.showModal(); input.focus(); input.select(); search();
   };
   input.oninput=clear;
-  issuer.onchange=search;
+  issuer.onchange=()=>{showExamples();search();};
   $('lookupForm').onsubmit=e=>{e.preventDefault();search();};
   $('closeLookup').onclick=()=>modal.close();
   $('day').addEventListener('input',()=>modal.close());

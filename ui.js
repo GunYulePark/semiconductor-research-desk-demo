@@ -2278,7 +2278,6 @@ async function loadSectors(){
         const contract=contractLinks(card,item,item.excerpt,item.issuer+' · '+item.published);
         const titleLink=companyTitle(card,item,item.excerpt,item.issuer+' · '+item.published);
         const signal=industryLinks(card,item);
-        if(!contract&&!titleLink&&!signal&&item.excerpt)add(card,'blockquote',item.excerpt);
         if(item.warning)add(card,'aside',item.warning);
         const report=/^(ds|kyobo)-(.+)$/.exec(item.key);
         if(report){
@@ -2289,7 +2288,9 @@ async function loadSectors(){
           else add(card,'aside','검수된 원문 위치 없음');
         }else if(item.key==='earnings'){
           link(card,'회사 발표 문단 열기',item.url+'#:~:text='+encodeURIComponent(item.excerpt));
-        }else if(!contract&&!titleLink&&!signal)link(card,'원문 열기',item.url);
+        }else if(!contract&&!titleLink&&!signal){
+          link(card,'원문 열기',item.url);
+        }
         add(card,'p',item.locator,'muted');
         const proof=add(card,'details','');
         add(proof,'summary','공개 '+item.published+' · 국내 사용 '+item.available);

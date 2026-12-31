@@ -41,7 +41,11 @@ function tabSnapshot(item){
 }
 document.getElementById('day').addEventListener('input',()=>document.getElementById('snapshotError')?.remove());
 notice.setAttribute('role','status');
-let runtime;
+let runtime,evidenceText;
+function verifiedEvidence(retry=false){
+  if(!evidenceText||retry)evidenceText=verifiedText('evidence.json','e6baf918d6baaf0b2d9174011e5d1488f817750c67176e9ae457f7e0d0f5745f',retry);
+  return evidenceText;
+}
 async function loadRuntime(){
   if(typeof loadPyodide!=='function'){
     const script=document.createElement('script');
@@ -57,7 +61,7 @@ async function boot(retry=false){
   if(!runtime)runtime=loadRuntime().catch(error=>{runtime=null;throw error;});
   const [py,code,raw]=await Promise.all([
     runtime,verifiedText('desk.py','cc0255715ea472d00058a492bdeb464d28ef34fd7c46bd3b50e42d076cd6831c',retry),
-    verifiedText('evidence.json','e6baf918d6baaf0b2d9174011e5d1488f817750c67176e9ae457f7e0d0f5745f',retry)
+    verifiedEvidence(retry)
   ]);
   py.globals.set('raw',raw);
   py.runPython(code+'\ndata=json.loads(raw)');
@@ -111,6 +115,11 @@ async function deskFetch(url,opts={}){
   }
   if(path==='/brief/read'){readItems.add(args.version);return Response.json({});}
   if(!/^\d{4}-\d\d-\d\d$/.test(day))throw Error('기준일 확인 필요');
+  if(path==='/market/inventory'){
+    const rows=JSON.parse(await verifiedEvidence()).quarters;
+    return Response.json(rows.filter(r=>r.published<=day).map(({q,published,receipt,sections,cells})=>
+      ({q,published,receipt,sections,cells:{inventory:cells.inventory}})));
+  }
   if(!snapshots.has(day)){
     const expected=snapshotDigests[day];
     if(!expected)throw Error('미검수 기준일');

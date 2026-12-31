@@ -2458,23 +2458,39 @@ function predRow(body,values){
   for(const value of values)add(row,'td',typeof value==='number'?predNumber(value):value);
   return row;
 }
+function inventoryInputs(history,q,asof,delta){
+  const i=history.findIndex(r=>r.q===q);
+  const current=history[i],prior=history[i-1];
+  const previous=q.endsWith('Q1')?(Number(q.slice(0,4))-1)+'Q4':q.slice(0,5)+(Number(q.at(-1))-1);
+  if(!prior||prior.q!==previous||prior.published>=asof||current.published!==asof)throw Error();
+  const inputs=[current,prior].map(ref=>{
+    const cell=ref.cells.inventory,section=ref.sections[cell.section];
+    if(!/^\d{14}$/.test(ref.receipt)||ref.receipt.slice(0,8)!==ref.published.replaceAll('-','')||
+       !section.url.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+ref.receipt+'&')||
+       !cell.label.startsWith('재고자산')||cell.span!=='기말'||!Number.isSafeInteger(cell.value)||
+       cell.raw!==predNumber(cell.value))throw Error();
+    return {q:ref.q,cell,url:quarterCellUrl(ref.q,section,cell)};
+  });
+  if(inputs[0].cell.value-inputs[1].cell.value!==delta)throw Error();
+  return inputs;
+}
 function predictionProof(td,history,test,key,day){
   const inventory=key==='inventory',q4=test.q.endsWith('Q4');
   const target=history.findIndex(r=>r.q===test.q);
   const actual=inventory?test.delta:test[key].actual;
-  const refs=inventory?history.slice(target-2,target):history.slice(target-(q4?1:0),target+1);
-  const field=inventory?key:q4?key+'_ytd':key;
-  const span=inventory?'기말':q4?'누적':'3개월';
-  const metric={sales:/^(매출액|영업수익)/,profit:/^영업이익/,inventory:/^재고자산/}[key];
+  const refs=history.slice(target-(q4?1:0),target+1);
+  const field=q4?key+'_ytd':key;
+  const span=q4?'누적':'3개월';
+  const metric={sales:/^(매출액|영업수익)/,profit:/^영업이익/}[key];
   try{
     const origin=history[target-1],result=history[target];
     if(target<2||origin.q!==test.origin||origin.published!==test.asof||history[target-2].published>=test.asof||
        result.published!==test.published||test.asof>=test.published||test.published>day)throw Error();
     const ordinal=q=>Number(q.slice(0,4))*4+Number(q.at(-1));
-    const inputs=refs.reverse().map((ref,i)=>{
+    const inputs=inventory?inventoryInputs(history,test.origin,test.asof,actual):refs.reverse().map((ref,i)=>{
       const cell=ref.cells[field],section=ref.sections[cell.section];
-      if(ordinal(ref.q)!==ordinal(test.q)-Number(inventory)-i||
-         ref.published>(inventory?test.asof:day)||ref.receipt.slice(0,8)!==ref.published.replaceAll('-','')||
+      if(ordinal(ref.q)!==ordinal(test.q)-i||
+         ref.published>day||ref.receipt.slice(0,8)!==ref.published.replaceAll('-','')||
          !section.url.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+ref.receipt+'&')||
          !metric.test(cell.label)||cell.span!==span||!Number.isSafeInteger(cell.value)||
          cell.raw!==(cell.value<0?'('+predNumber(-cell.value)+')':predNumber(cell.value)))throw Error();
@@ -2659,11 +2675,28 @@ function filingClockLinks(parent,event){
   clock.className='filingClock';
   link(line,event.title+' · '+event.receipt,'https://dart.fss.or.kr/dsaf001/main.do?rcpNo='+event.receipt);
 }
-function marketEvent(box,r,data){
+function marketInventory(card,r,inventory){
+  const line=add(card,'p','','marketInventory');
+  if(r.delta===null){line.textContent='전 분기 대비 재고 증감 미확인';return;}
+  line.textContent='재고 증감 원문 확인 중…';
+  inventory.then(history=>{
+    if(!line.isConnected)return;
+    if(r.published>$('day').value||history.find(x=>x.q===r.q)?.receipt!==r.filing.receipt)throw Error();
+    const inputs=inventoryInputs(history,r.q,r.published,r.delta);
+    line.textContent='전 분기 대비 재고 증감　';
+    for(const [i,{q,cell,url}] of inputs.entries()){
+      if(i)line.append(' − ');
+      link(line,q+' '+cell.raw,url);
+    }
+    line.append(' = '+predNumber(r.delta)+'백만 원');
+  }).catch(()=>{line.textContent='재고 증감 원문 재검수 필요';});
+}
+function marketEvent(box,r,data,inventory){
   box.replaceChildren();
   const card=add(box,'section','');
   add(card,'h3',r.q+' · '+r.published+' '+r.filing.clock+' KST　'+(r.after?'정규장 마감 이후':'정규장 마감 전'));
-  add(card,'p','정규장 종료 '+r.close+' · 첫 반응 거래일 '+(r.first||'아직 도래하지 않음')+' · 전 분기 대비 재고 증감 '+(r.delta===null?'미확인':predNumber(r.delta)+'백만 원'));
+  add(card,'p','정규장 종료 '+r.close+' · 첫 반응 거래일 '+(r.first||'아직 도래하지 않음'));
+  marketInventory(card,r,inventory);
   for(const e of [r.filing,...r.peers]){
     filingClockLinks(card,e);
   }
@@ -2696,7 +2729,8 @@ async function loadMarket(){
     for(const [i,r] of rows.entries())add(select,'option',r.q+' · '+r.published+' '+r.filing.clock+(r.peers.length?' · 다른 공시 있음':'')).value=i;
     if(day==='2022-07-01')select.value=rows.findIndex(r=>r.q==='2021Q4');
     const panel=add(box,'div','');
-    select.onchange=()=>marketEvent(panel,rows[select.value],data);
+    const inventory=fetchData('/market/inventory?day='+day).catch(()=>[]);
+    select.onchange=()=>marketEvent(panel,rows[select.value],data,inventory);
     select.onchange();
     const study=add(box,'section','');
     add(study,'h3','재고 증감으로 이후 초과수익률을 예측할 수 있었나요?');
@@ -2722,7 +2756,7 @@ async function loadMarket(){
         }
       }
     }
-    add(study,'p','첫 반응 거래일 이전에 결과가 나온 과거 공시 최소 6건으로 기간별 재학습합니다. 과거 평균과 재고 증감액을 추가한 선형회귀를 동일 표본에서 비교합니다. 재고 원문은 지표 예측력의 분기별 입력에서 확인할 수 있습니다.');
+    add(study,'p','첫 반응 거래일 이전에 결과가 나온 과거 공시 최소 6건으로 기간별 재학습합니다. 과거 평균과 재고 증감액을 추가한 선형회귀를 동일 표본에서 비교합니다. 위 정기보고서 선택에서 해당 분기의 재고 증감과 두 기말 원문을 확인할 수 있습니다.');
     const src=add(study,'details','');
     add(src,'summary','시세와 장 마감 기준');
     add(src,'p','수익률 표의 숫자를 누른 뒤 시작·종료 종가를 선택하면 해당 거래일의 네이버 원문을 볼 수 있습니다. pykrx의 수정주가 경로와 같은 차트 계열을 사용합니다. 조정 계수와 당시 제공 판본은 별도로 확인하지 못했습니다.');

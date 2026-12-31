@@ -1060,15 +1060,25 @@ $('day').addEventListener('input',()=>{if(!graph.hidden)loadRelations();});
 function watchButton(){}
 function citation(parent,item){
   const heading=item.issuer+' · '+item.published+' · '+item.kind;
-  if(!contractLinks(parent,item,item.excerpt.join(' / '),heading)){
+  const excerpt=item.excerpt.join(' / ');
+  if(!contractLinks(parent,item,excerpt,heading)&&!companyTitle(parent,item,excerpt,heading)){
     link(parent,heading,item.url);
-    const quote=add(parent,'blockquote','');
-    for(const line of item.excerpt)add(quote,'div',line);
   }
   const details=add(parent,'details','');
   add(details,'summary',item.locator);
   add(details,'p',item.sha256?'수집 원문 SHA-256 '+item.sha256:'기사 제목 직접 대조 · 원본 파일 미보관','muted');
   if(item.receipt)add(details,'p','접수번호 '+item.receipt+' · 본문 '+item.version);
+}
+function companyTitle(parent,item,title,heading){
+  const key=item.id||item.key;
+  const urls={
+    nvidia:'https://news.skhynix.co.kr/mass-production-of-hbm3-dram/',
+    samsung:'https://news.samsung.com/global/samsung-develops-industry-first-36gb-hbm3e-12h-dram'
+  };
+  if(!Object.hasOwn(urls,key)||item.url!==urls[key]||!title||!item.locator.endsWith('기사 제목'))return false;
+  const anchor=link(parent,heading+' · 발표 제목 확인',dartPosition(item.url,title));
+  anchor.className='companyTitle';
+  return true;
 }
 function contractLinks(parent,item,excerpt,heading){
   const url='https://dart.fss.or.kr/report/viewer.do?rcpNo=20240607800056&dcmNo=9979402&eleId=0&offset=0&length=0&dtd=HTML';
@@ -2097,7 +2107,8 @@ async function loadSectors(){
         add(card,'div',item.title);
         if(item.cautions?.length)add(card,'aside','판단 보류 · '+item.cautions.join(' / '));
         const contract=contractLinks(card,item,item.excerpt,item.issuer+' · '+item.published);
-        if(!contract&&item.excerpt)add(card,'blockquote',item.excerpt);
+        const titleLink=companyTitle(card,item,item.excerpt,item.issuer+' · '+item.published);
+        if(!contract&&!titleLink&&item.excerpt)add(card,'blockquote',item.excerpt);
         if(item.warning)add(card,'aside',item.warning);
         const report=/^(ds|kyobo)-(.+)$/.exec(item.key);
         if(report){
@@ -2108,7 +2119,7 @@ async function loadSectors(){
           else add(card,'aside','검수된 원문 위치 없음');
         }else if(item.key==='earnings'){
           link(card,'회사 발표 문단 열기',item.url+'#:~:text='+encodeURIComponent(item.excerpt));
-        }else if(!contract)link(card,'원문 열기',item.url);
+        }else if(!contract&&!titleLink)link(card,'원문 열기',item.url);
         add(card,'p',item.locator,'muted');
         const proof=add(card,'details','');
         add(proof,'summary','공개 '+item.published+' · 국내 사용 '+item.available);

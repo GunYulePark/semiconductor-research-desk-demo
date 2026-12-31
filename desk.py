@@ -1334,14 +1334,35 @@ def preliminary_result(day, basis, releases, regular):
         rows.append(dict(item, ready=ready.isoformat(), filed=filed))
     return dict(day=day.isoformat(), basis=basis, timezone='Asia/Seoul', precision='day', issuer='SK하이닉스', scope='연결', unit='백만원', rows=rows)
 
+def filing_wording(text):
+    """Strip only terminal requests. Preserve issuer, period, metric and scope tokens."""
+    return re.sub('(?:은|는|이|(?<!원)가|을|를|만)?\\s*(?:좀\\s*)?(?:알려\\s*(?:줘요?|주세요)|보여\\s*(?:줘요?|주세요)|확인\\s*(?:해\\s*(?:줘요?|주세요)|부탁(?:해요?|드립니다|합니다))|볼\\s*수\\s*있을까(?:요)?|얼마(?:야|였어(?:요)?|였나요|인가요|였습니까|입니까)?)\\s*[?？.!]*\\s*$', '', text).strip()
+
+def filing_period(text):
+    """Map half-year flows and explicit year-to-date endpoints to one period."""
+    text = re.sub('(?<!\\d)([1-4])\\s*[Qq]\\s*((?:20)?2[1-6])(?!\\d)', '\\2Q\\1', text)
+    half = '(?<!\\d)((?:20)?2[1-6])\\s*년?\\s*상반기'
+    until = '((?<!\\d)(?:20)?2[1-6]\\s*년?\\s*(?:[1-4]\\s*분기|[Qq][1-4]))\\s*(?:말\\s*)?까지'
+    if not (re.search(half, text) or re.search(until, text)):
+        return text
+    if re.search('3\\s*개월|당분기|석\\s*달|세\\s*개월|연간|하반기|부터', text):
+        return None
+    if re.search('재고|인벤토리|inventory', text, re.I):
+        if re.search(half + '\\s*말', text):
+            return re.sub(half + '\\s*말', '\\1년 2분기 말', text)
+        return None
+    text = re.sub(half, '\\1년 2분기 ', text)
+    text = re.sub(until, '\\1 ', text)
+    return text if re.search('누적|누계', text) else text + ' 누적'
+
 def filing_search(day, text, issuer, issuers):
-    compact = re.sub('\\s+', '', text.lower())
+    compact = re.sub('\\s+', '', re.sub('(?<!\\d)000660(?!\\d)', 'sk하이닉스', text.lower()))
     if not re.search('202[1-6]|2[1-6]년|2[1-6]q[1-4]|[1-4]q2[1-6]', compact):
         return None
     qualifiers = re.findall('잠정(?:치|실적)?|정기보고서|분기보고서|반기보고서|사업보고서', compact)
     infer = not qualifiers
     if infer:
-        if issuer and issuer != 'SK하이닉스' or not re.search('(?<!\\d)(?:20)?2[1-6]년?(?:q[1-4]|[1-4]분기|[1-4]q)|[1-4]q(?:20)?2[1-6](?!\\d)', compact):
+        if issuer and issuer != 'SK하이닉스' or not re.search('(?<!\\d)(?:20)?2[1-6]년?(?:q[1-4]|[1-4]분기|[1-4]q|상반기)|[1-4]q(?:20)?2[1-6](?!\\d)', compact):
             return None
         if re.search('발표|확정|예상|전망|계획|추정|비교|차이|말고|제외|아닌|별도', compact):
             return None
@@ -1354,10 +1375,13 @@ def filing_search(day, text, issuer, issuers):
     if len(qualifiers) != 1 or re.search('말고|제외|아닌|비교|확정|차이|전망|추정', compact):
         return result('clarify')
     provisional = qualifiers[0].startswith('잠정')
-    cleaned = re.sub('잠정\\s*(?:치|실적(?:\\s*중)?)?|(?:정기|분기|반기|사업)\\s*보고서', ' ', text)
+    cleaned = re.sub('잠정\\s*(?:치|실적(?:\\s*중)?)?|(?:정기|분기|반기|사업)\\s*보고서(?:에서|상(?=\\s|$))?', ' ', filing_wording(text))
     cleaned = re.sub('공정\\s*공시', '공시', cleaned)
+    cleaned = filing_period(cleaned)
+    if cleaned is None:
+        return result('clarify')
     implicit = {'사업보고서': 'Q4', '반기보고서': 'Q2'}.get(qualifiers[0])
-    if implicit and (not re.search('분기|[1-4]q|q[1-4]', compact)):
+    if implicit and (not re.search('분기|상반기|[1-4]q|q[1-4]', compact)):
         if '3개월' in compact:
             return result('clarify')
         cleaned = re.sub('(?<!\\d)((?:20)?2[1-6])\\s*년?(?!\\d)', '\\1' + implicit + ' ', cleaned.replace('연간', '') if implicit == 'Q4' else cleaned)

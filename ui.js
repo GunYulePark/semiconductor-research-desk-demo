@@ -2830,7 +2830,7 @@ async function loadSectors(){
     }
   }
   $('openLookup').onclick=()=>{
-    $('lookupDay').textContent=$('day').value+' KST 기준 · 연도·분기와 지표 하나만 입력하면 SK하이닉스 연결 정기보고서를 먼저 찾습니다. 잠정치는 ‘잠정’을 붙이세요. 검색 결과는 자동 반영하지 않습니다.';
+    $('lookupDay').textContent=$('day').value+' KST 기준 · 연도·분기와 지표 하나만 입력하면 SK하이닉스 연결 정기보고서를 먼저 찾습니다. ‘상반기’와 ‘3분기까지’는 손익·지급액을 연초부터 누적합니다. 재고는 기말 기준입니다. 잠정치는 ‘잠정’을 붙이세요. 자동 반영하지 않습니다.';
     input.value=$('memo').value.slice(0,500);
     issuer.replaceChildren(new Option('전체 발행처',''));
     showExamples();

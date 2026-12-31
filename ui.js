@@ -1921,6 +1921,74 @@ function noticeNote(entry,info){
   add(detail,'div','한국 시각 · 공개 '+stamp(obs.published)+' · 목록 확보 '+stamp(obs.listing_collected)+' · 본문 확보 '+stamp(obs.collected),'muted');
   add(detail,'div','본문 SHA-256 '+info.digest,'muted');
 }
+function archivedPrompts(data,day){
+  const rows=new Map();
+  for(const item of data.items){
+    const ir=item.ir_notice,cap=item.capex;
+    if(!ir&&!cap)continue;
+    const stamp=collectionStamp(item.collected);
+    if(!stamp.endsWith(' KST')||stamp.slice(0,10)>day||item.published.slice(0,10)>day||
+       !item.url.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+item.receipt+'&'))throw Error();
+    function save(id,issuer,question,reason,target){
+      const key=item.receipt+'-'+id;
+      if(rows.has(key)||!target||!question||!reason)throw Error();
+      rows.set(key,{issuer,question,reason,stamp,digest:item.digest,url:dartPosition(item.url,target)});
+    }
+    if(cap?.verified===true&&item.receipt==='20261230801171'){
+      save('payment','SK하이닉스 · CAPEX',cap.question,cap.reason,'분할하여 대금을 지급할 예정입니다');
+    }else if(ir?.verified===true&&ir.preparation.state==='ready'&&ir.observation.available<=day){
+      for(const q of ir.preparation.questions){
+        const c=q.citation;
+        if(q.as_of!==day||q.answer!==null||q.automatic_use!==false||c.receipt!==item.receipt||
+           c.digest!==item.digest||c.url!==item.url||c.available!==ir.observation.available||
+           !ir.fields.agenda.raw.includes(c.quote))throw Error();
+        save(q.id,q.issuer+' · 출하량',q.question,q.reason,c.quote);
+      }
+    }else throw Error();
+  }
+  return rows;
+}
+function archivedReview(left,data,day){
+  const previous={'2026-12-30':'2026-12-29','2026-12-31':'2026-12-30'}[day];
+  if(!data.isSnapshot||!previous)return;
+  const box=add(left,'details','','archivedReview');
+  add(box,'summary','IR 질문 변화 · '+previous.slice(5)+' → '+day.slice(5));
+  add(box,'p','두 고정본의 검수 질문을 비교합니다. 공개일과 본문 확보일은 다를 수 있습니다. 실제 질문 발송이나 실적 변경 이력은 아닙니다.','muted');
+  const result=add(box,'div','');
+  result.setAttribute('aria-live','polite');
+  let busy=false;
+  box.ontoggle=async()=>{
+    if(!box.open||busy)return;
+    busy=true;
+    result.textContent='직전 고정본 확인 중';
+    try{
+      const prior=await fetchData('/monitor?day='+previous);
+      if(!box.isConnected||$('day').value!==day)return;
+      const old=archivedPrompts(prior,previous),now=archivedPrompts(data,day);
+      if(!prior.isSnapshot||old.size!==(previous==='2026-12-29'?0:4)||now.size!==4)throw Error();
+      const content=document.createDocumentFragment();
+      let added=0,retained=0;
+      for(const [key,row] of now){
+        const earlier=old.get(key);
+        if(!earlier)added++;
+        else if(JSON.stringify(earlier)===JSON.stringify(row))retained++;
+        else throw Error();
+        const card=add(content,'section','');
+        add(card,'strong',(earlier?'유지':'신규')+' · '+row.issuer);
+        add(card,'p',row.question);
+        link(card,'DART 원문 위치 열기',row.url);
+        add(card,'p','본문 확보 '+row.stamp,'muted');
+      }
+      if(retained!==old.size)throw Error();
+      result.replaceChildren();
+      add(result,'p','신규 '+added+'건 · 유지 '+retained+'건');
+      result.append(content);
+    }catch{
+      result.textContent='고정본 대조 실패 · 접었다 다시 열어 주세요.';
+      busy=false;
+    }
+  };
+}
 function displayPublic(data,impact,day,bar,left,right){
   add(bar,'strong','실제 공시 · 보관 판본과 DART 수집본');
   const dates=add(bar,'div','','line');
@@ -1938,6 +2006,7 @@ function displayPublic(data,impact,day,bar,left,right){
   add(left,'p',statusText,'watchClock');
   add(left,'h2','수집한 공시 · '+data.items.length+'건');
   add(left,'p','조회일 종료까지 공개된 RSS와 과거 검색 결과를 접수번호로 합칩니다. 최근 100건만 표시하며 검색 범위 밖의 자료는 누락될 수 있습니다.','muted');
+  archivedReview(left,data,day);
   for(const feed of data.feeds){
     const row=add(left,'div','','feedStatus');
     link(row,feed.name,feed.source);

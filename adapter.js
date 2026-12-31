@@ -53,7 +53,7 @@ async function boot(retry=false){
   if(!runtime)runtime=loadRuntime().catch(error=>{runtime=null;throw error;});
   const [py,code,raw]=await Promise.all([
     runtime,verifiedText('desk.py','a262cf85a310a7e78da7761935abef58b2bcbb504d82358b3ebbd6523a43a476',retry),
-    verifiedText('evidence.json','bb13894a25cd234d09e8781451622b5d3ae64ba716610e58fe67c5a8e4989d84',retry)
+    verifiedText('evidence.json','861bc0f610477627846baf99dcc4325252787b7e6138233c41315f7bf754f748',retry)
   ]);
   py.globals.set('raw',raw);
   py.runPython(code+'\ndata=json.loads(raw)');

@@ -277,15 +277,18 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
     for(const item of history){
       const line=add(timeline,'div','','entry');
       const a=add(line,'a',item.published+' · '+item.source+' · '+item.kind+' ↗');
+      const call=item.url==='https://www.fnnews.com/news/202407250919210691'&&
+        ['DRAM','NAND'].includes(item.product)&&item.target&&item.detail.endsWith('“'+item.target+'”');
       const broker=item.kind==='증권사 추정'&&({'DS투자증권':'ds','교보증권':'kyobo'})[item.source];
       const label=q.metric==='출하'?q.product+' 출하':q.metric;
       const fact=facts.find(f=>f.url===item.url&&item.detail.endsWith(' / '+f.raw+' '+f.unit));
       if(fact)a.href=factHref(fact);
       else if(broker&&inputAnchors.ds[label])a.href=inputHref(broker,label);
       else if(announcement&&item.url===announcement.url)a.href=$('announcement').querySelector('a').href;
+      else if(call)a.href=item.url+'#:~:text='+encodeURIComponent(item.target);
       else a.href=item.url;
       a.target='_blank';a.rel='noreferrer';
-      add(line,'div',item.detail,'muted');
+      add(line,'div',call?'2024년 3분기 '+item.product+' 출하 계획 · 보도 원문 첫 문단':item.detail,'muted');
     }
   }
   const panel=$('panel');

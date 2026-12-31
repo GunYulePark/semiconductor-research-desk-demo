@@ -2734,12 +2734,7 @@ let marketTicket=0;
 $('market').onclick=()=>navigate('market');
 $('day').addEventListener('input',()=>{if(!marketView.hidden)loadMarket();});
 function marketRate(v){return v.toFixed(3);}
-function priceProof(issuer,stock,index,r,h,context){
-  const dialog=$('sourceDialog'),box=$('detailBody');
-  box.replaceChildren();
-  $('detailHeading').textContent=issuer+' · '+h+'거래일 종가 대조';
-  const symbol=({'SK하이닉스':'000660','현대자동차':'005380'})[issuer];
-  const items=[[issuer,symbol,stock],['KOSPI','KOSPI',index]];
+function priceCheck(items,r,h){
   const returns=[0,1].map(i=>(Number(r.closing[i])/Number(r.opening[i])-1)*100);
   const rates=[...returns,returns[0]-returns[1]];
   const valid=items.every(([,code,meta],i)=>{
@@ -2749,6 +2744,59 @@ function priceProof(issuer,stock,index,r,h,context){
       src.positions[r.finish][0]-src.positions[r.start][0]===Number(h)&&
       Number(r.opening[i])>0&&Number(r.closing[i])>0;
   })&&rates.every((v,i)=>Math.abs(v-[r.stock,r.index,r.excess][i])<=1e-10);
+  return {valid,returns,rates};
+}
+function checkedMarket(data,history,h,folds,metrics,day){
+  try{
+    const rows=data.observations,positions=pricePositions['000660'].positions;
+    const dates=new Map(Object.entries(positions).map(([date,[n]])=>[n,date]));
+    if(rows.length!==history.length)return false;
+    const observed=[];
+    let index=0;
+    for(const [i,r] of rows.entries()){
+      const ref=history[i],p=r.forward[h];
+      if(r.q!==ref.q||r.published!==ref.published||r.filing.receipt!==ref.receipt||
+         r.published>day||(i===0&&r.delta!==null))return false;
+      if(i)inventoryInputs(history,r.q,r.published,r.delta);
+      const first=r.after?dates.get(positions[r.published][0]+1):r.published;
+      if(!first||r.first!==(first<=day?first:null))return false;
+      if(!r.first){
+        if(p)return false;
+        continue;
+      }
+      const finish=dates.get(positions[r.first][0]+Number(h));
+      if(!finish)return false;
+      if(finish>day){
+        if(p)return false;
+        continue;
+      }
+      if(!p||p.start!==r.first||p.finish!==finish||
+         !priceCheck([['','000660',data.stock],['','KOSPI',data.market]],p,h).valid)return false;
+      if(!i)continue;
+      const train=observed.filter(t=>t.forward[h].finish<r.first);
+      observed.push(r);
+      if(train.length<6)continue;
+      const f=folds[index++];
+      if(!f||f.q!==r.q||f.origin!==r.first||f.finish!==finish||f.actual!==p.excess||
+         f.n!==train.length||f.last!==train.at(-1).forward[h].finish||f.last>=f.origin)return false;
+      const sum=fn=>train.reduce((total,t)=>total+fn(t),0);
+      const center=sum(t=>t.delta)/train.length,base=sum(t=>t.forward[h].excess)/train.length;
+      const denom=sum(t=>(t.delta-center)**2);
+      const slope=denom?sum(t=>(t.delta-center)*(t.forward[h].excess-base))/denom:0;
+      const near=(a,b)=>Number.isFinite(a)&&Math.abs(a-b)<=Math.max(1e-13,Math.abs(b)*1e-11);
+      if(!near(f.center,center)||!near(f.base,base)||!near(f.slope,slope)||
+         !near(f.extra,base+slope*(r.delta-center)))return false;
+    }
+    return index===folds.length&&(index?checkedScores(folds,metrics):metrics===null);
+  }catch{return false;}
+}
+function priceProof(issuer,stock,index,r,h,context){
+  const dialog=$('sourceDialog'),box=$('detailBody');
+  box.replaceChildren();
+  $('detailHeading').textContent=issuer+' · '+h+'거래일 종가 대조';
+  const symbol=({'SK하이닉스':'000660','현대자동차':'005380'})[issuer];
+  const items=[[issuer,symbol,stock],['KOSPI','KOSPI',index]];
+  const {valid,returns,rates}=priceCheck(items,r,h);
   if(!valid){
     add(box,'aside','일봉 판본·관측일·산식 재검수 필요');
     dialog.showModal();return;
@@ -2866,7 +2914,14 @@ async function loadMarket(){
     add(study,'p','선택한 공시와 별개로 조회일까지 결과가 나온 전체 표본을 평가합니다. 첫 반응 거래일 종가부터 다음 1·5·20·60거래일을 측정합니다.');
     add(study,'aside','표본 부족 · 기간별 오차 단위는 %p입니다. 양수 차이는 개선, 음수 차이는 악화입니다.');
     const scores=predTable(study,['거래일','평가 수','평가 대상','MAE 제외','MAE 포함','차이','RMSE 제외','RMSE 포함','차이']);
-    for(const [h,{folds,metrics}] of Object.entries(data.models)){
+    const history=await inventory;
+    if(ticket!==marketTicket)return;
+    for(const h of ['1','5','20','60']){
+      const {folds,metrics}=data.models[h]||{};
+      if(!checkedMarket(data,history,h,folds,metrics,day)){
+        predRow(scores,[h,'—','표본·산식 재검수 필요']).className='marketBlocked';
+        continue;
+      }
       if(!metrics){predRow(scores,[h,0,'평가 보류']);continue;}
       predRow(scores,[h,folds.length,folds[0].q+' – '+folds.at(-1).q,...['mae','rmse'].flatMap(k=>['base','extra','gain'].map(m=>marketRate(metrics[m][k])))]);
       const verdict=v=>v<0?'악화':v>0?'개선':'동일';

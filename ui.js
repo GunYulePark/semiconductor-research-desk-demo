@@ -196,7 +196,7 @@ function showQuarter(row){
     const role=derived?['연간','차감'][i]:['원문','대조 누적','대조 차감'][i];
     add(block,'summary',role+' · '+r.q+' '+cell.span+' · '+cell.raw+' '+row.unit);
     add(block,'p',section.section+' · '+cell.label+' · 표 '+cell.table+' · '+cell.row+'행 '+cell.col+'열');
-    for(const [name,url] of [['DART 원문 ↗',section.url],[r.published+' 접수 '+r.receipt+' ↗',r.main]]){
+    for(const [name,url] of [['DART 원문 금액 ↗',quarterCellUrl(r.q,section,cell)],[r.published+' 접수 '+r.receipt+' ↗',r.main]]){
       const link=add(block,'a',name);
       link.href=url;link.target='_blank';link.rel='noreferrer';
     }
@@ -204,6 +204,12 @@ function showQuarter(row){
   }
 }
 
+function quarterCellUrl(q,section,cell){
+  // In reviewed Q1 income tables the adjacent three-month and YTD amounts coincide.
+  const raw=encodeURIComponent(cell.raw);
+  const second=q.endsWith('Q1')&&cell.span==='누적'&&cell.col===3;
+  return section.url+'#:~:text='+(second?raw+'-,':'')+raw;
+}
 function render({intent:q,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
   for(const fact of facts){
     const template=document.createElement('template');
@@ -249,7 +255,7 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
     add(box,'strong','연말 재무상태표와 후속 주석 일치');
     add(box,'div',facts[0].end+' 잔액 · '+cell.raw+' 백만원 · 두 공시의 동일 잔액');
     const link=add(box,'a',ref.published+' 사업보고서 원문 · 표 '+cell.table+' · '+cell.row+'행 '+cell.col+'열 ↗');
-    link.href=ref.section.url;link.target='_blank';link.rel='noreferrer';
+    link.href=quarterCellUrl(ref.q,ref.section,cell);link.target='_blank';link.rel='noreferrer';
     add(box,'small','접수 '+ref.receipt+' · SHA-256 '+ref.section.sha256);
   }
   if(history.length){
@@ -585,7 +591,7 @@ function rollingSources(parent,sources,caption="기준 공시 및 원문 셀"){
       const c=row.cells[key+(sources.length===2?'_ytd':'')];
       const section=row.sections[c.section];
       const line=add(box,'p','');
-      link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,section.url);
+      link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,quarterCellUrl(row.q,section,c));
       add(line,'span','　'+c.label+' · '+c.span+' · '+c.raw+'백만원');
       if(sources.length===1&&row[key+'_gap']){
         const check=row.gap_checks?.[key];
@@ -601,7 +607,7 @@ function rollingSources(parent,sources,caption="기준 공시 및 원문 셀"){
         for(const r of check.sources){
           const cell=r.cell;
           const part=add(detail,'div','','quarterRef');
-          link(part,r.q+' 누적 · '+r.published+' 공개 · 표 '+cell.table+' 행 '+cell.row+' 열 '+cell.col,r.section.url);
+          link(part,r.q+' 누적 · '+r.published+' 공개 · 표 '+cell.table+' 행 '+cell.row+' 열 '+cell.col,quarterCellUrl(r.q,r.section,cell));
           link(part,'접수 '+r.receipt,r.main);
           add(part,'small','본문 SHA-256 '+r.section.sha256);
         }
@@ -1499,7 +1505,7 @@ function predSources(rows){
     for(const c of Object.values(r.cells)){
       const section=r.sections[c.section];
       const line=add(item,'p','');
-      link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,section.url);
+      link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,quarterCellUrl(r.q,section,c));
       add(line,'small','　'+c.period+' · '+c.label+' '+c.span+' '+c.raw);
     }
     for(const [key,name] of [['sales','매출'],['profit','영업이익']]){

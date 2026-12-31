@@ -80,7 +80,10 @@ def run_browser(path,payload):
         return cash_anchor(rows,payments,day,q)
     if path in ("/quarters/scenario","/quarters/compare","/quarters/investment"):
         if path=="/quarters/investment":
+            include=params.pop("include_interim",False)
             stamp=params.pop("review_day",None)
+            if type(include) is not bool or (include and stamp is None):
+                raise ValueError("추가 공시 사용 여부와 결과 확인일을 확인하세요.")
             if stamp is not None and not isinstance(stamp,str):
                 raise ValueError("결과 확인일을 확인하세요.")
             review_day=date.fromisoformat(stamp) if stamp is not None else None
@@ -112,7 +115,7 @@ def run_browser(path,payload):
         if path=="/quarters/investment" and result["available"]:
             result=combine_investment(result,case,first,confirmed,simulate(case))
             if review_day:
-                comparison=compare_path(data["quarters"],day,values,review_day)
+                comparison=compare_path(data["quarters"],day,values,review_day,review_statements(review_day,include))
                 result["review"]=review_investment(result,comparison)
         return result
     if path=="/reports/review":
@@ -1530,7 +1533,10 @@ def review_investment(result, comparison):
                 before = actual - scenario['before'][key]
                 after = actual - scenario['combined_' + key]
                 gaps[key] = dict(actual=actual, before_gap=before, after_gap=after)
-        reviewed.append(dict(q=match['q'], status=match['status'], sources=match['sources'], gaps=gaps))
+        row = dict(q=match['q'], status=match['status'], sources=match['sources'], gaps=gaps)
+        if match['status'] == 'already_reported':
+            row['published'] = match['published']
+        reviewed.append(row)
     return dict(review_day=comparison['review_day'], mode='retrospective_simulation', realized_project_effect=None, rows=reviewed)
 
 FORMULA = 'incremental-fcff-v1'

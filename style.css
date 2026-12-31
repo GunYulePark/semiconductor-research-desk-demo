@@ -372,3 +372,8 @@ header #day{color:#162941;font-size:14px;font-weight:600}
 .interimLine a{font-weight:650;font-variant-numeric:tabular-nums}
 .interimCard summary{font-weight:600;cursor:pointer}
 .interimCard .muted{font-size:13px;overflow-wrap:anywhere}
+
+.interimAnalysis{border-top:1px solid #cbdedd;padding-top:12px}
+.interimAnalysis summary{font-size:14px;color:#075e56}
+.interimDetail{display:grid;gap:4px;padding:8px 0;border-bottom:1px solid #d7e6e4;font-variant-numeric:tabular-nums}
+.interimDetail a{font-size:14px;width:fit-content}

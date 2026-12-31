@@ -564,6 +564,54 @@ function rollingMenu(host){
   if(rollingActive==='rolling')rollingPanel(host);
   return rollingActive!=='product';
 }
+function interimBridge(row,prior){
+  function amounts(item){
+    const values={};
+    for(const key of ['sales','cost','sga','profit']){
+      const c=item.cells[key];
+      if(c.span!=='3개월'||!Number.isSafeInteger(c.value)||!c.link.includes('rcpNo='+item.receipt+'&'))throw Error();
+      if(c.raw!==c.value.toLocaleString('ko-KR')||!c.link.endsWith('#:~:text='+encodeURIComponent(c.raw)))throw Error();
+      values[key]=c.value;
+    }
+    if(values.sales<=0||values.sales-values.cost-values.sga!==values.profit)throw Error();
+    return values;
+  }
+  const now=amounts(row);
+  const rates={cost:100*now.cost/now.sales,profit:100*now.profit/now.sales};
+  if(!prior){
+    if(row.q!=='2026Q1')throw Error();
+    return {rates};
+  }
+  if(prior.q!=='2026Q'+(Number(row.q.slice(-1))-1)||prior.published>=row.published)throw Error();
+  const before=amounts(prior);
+  const change={sales:now.sales-before.sales,cost:before.cost-now.cost,
+    sga:before.sga-now.sga,profit:now.profit-before.profit};
+  if(change.sales+change.cost+change.sga!==change.profit)throw Error();
+  return {rates,change};
+}
+function interimAnalysis(card,row,prior){
+  const {rates,change}=interimBridge(row,prior);
+  const box=add(card,'details','','interimAnalysis');
+  const title='원가율 '+rates.cost.toFixed(2)+'% · 영업이익률 '+rates.profit.toFixed(2)+'%';
+  add(box,'summary',title);
+  add(box,'p','당분기 매출원가와 영업이익을 각각 매출로 나눈 비율입니다.');
+  const labels={sales:'매출',cost:'매출원가',sga:'판관비',profit:'영업이익'};
+  const signed=n=>n.toLocaleString('ko-KR',{signDisplay:'exceptZero'});
+  if(change){
+    add(box,'strong',prior.q+' 대비 영업이익 '+signed(change.profit)+'백만원');
+    add(box,'p','매출 증가분을 더하고 원가와 판관비 증가분을 뺍니다. 아래 부호는 영업이익에 미친 방향입니다.');
+  }else add(box,'p','이 표의 첫 분기여서 전분기 비교를 생략합니다.','muted');
+  for(const [key,label] of Object.entries(labels)){
+    const line=add(box,'div','','interimDetail');
+    add(line,'strong',label+(change?'　'+signed(change[key]):''));
+    for(const item of prior?[prior,row]:[row]){
+      const cell=item.cells[key];
+      const a=link(line,item.q+'　'+cell.raw,cell.link);
+      a.setAttribute('aria-label',item.q+' '+label+' '+cell.raw+' 원문');
+    }
+  }
+  add(box,'p','연결 손익만으로 가격·출하량·제품 구성별 효과를 구분할 수 없습니다.','muted');
+}
 function interimPanel(host){
   const panel=add(host,'section','','rollingPanel interimPanel');
   const day=$('day').value;
@@ -592,7 +640,7 @@ function interimPanel(host){
     }
     add(out,'p','연결 · 백만원 · 금액을 누르면 DART 원문 위치가 열립니다. 유형자산 취득 지급액은 회사 전체 기준입니다.');
     const grid=add(out,'div','','rollingGrid');
-    for(const row of data.rows){
+    for(const [index,row] of data.rows.entries()){
       const card=add(grid,'div','','rollingCard interimCard');
       add(card,'strong',row.q+' · 실제');
       add(card,'div','공시 '+row.published,'muted');
@@ -618,6 +666,7 @@ function interimPanel(host){
       for(const [key,label] of Object.entries(metrics))field(proof,label+' 누적',row.cells[key+'_ytd']);
       add(proof,'p','접수 '+row.receipt+' · 원문 확보 완료 '+collectionStamp(row.collected));
       for(const s of row.sections)add(proof,'p',s.section+' · '+collectionStamp(s.collected)+' · SHA-256 '+s.sha256,'muted');
+      interimAnalysis(card,row,data.rows[index-1]);
     }
   }).catch(()=>{out.textContent='분기 자료를 검증하지 못했습니다. 기준일을 다시 선택해 주세요.';});
 }

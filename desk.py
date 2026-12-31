@@ -53,7 +53,8 @@ def run_browser(path,payload):
     day=date.fromisoformat(params.pop("day"))
     if path=="/evidence/search":
         docs=[doc for doc in data["sources"] if doc["available"]<=day.isoformat()]
-        return dict(mode="bm25",items=review_candidates(rank_sources(docs,params["text"],day.isoformat(),params.get("issuer","")),params["text"]),
+        scoped=reviewed_scope(docs,params["text"])
+        return dict(mode="bm25",items=review_candidates(rank_sources(scoped,params["text"],day.isoformat(),params.get("issuer","")),params["text"]),
                     issuers=sorted({doc["issuer"] for doc in docs}))
     if path=="/query":
         answers=NS(**{**defaults,**params.get("answers",{})})
@@ -268,6 +269,31 @@ def period_tags(text):
     quarters.update(re.findall(r"q([1-4])(?!\d)",text))
     years.update("20"+y for y in re.findall(r"(?<!\d)(\d{2})(?=년|q[1-4](?!\d))",text))
     return years,quarters
+
+
+def reviewed_scope(docs,text):
+    """Constrain explicit earnings-release requests before lexical or semantic search."""
+    q=compact(text)
+    if not re.search(r"실적발표|결산발표|earningsrelease|financialresults",q):
+        return docs
+    if re.search(r"발표(?:이?전(?!문|체)|에앞서)|발표대비|전망과|추정치와",q):
+        return docs
+    companies=[pattern for pattern in COMPANIES.values() if re.search(pattern,q)]
+    periods=period_tags(q)
+    scoped=[]
+    for row in docs:
+        if row["kind"]!="회사 실적 발표" and not (
+            row["kind"]=="해외 기업 발표" and re.search(r"매출|영업이익",row["title"])
+        ):
+            continue
+        if companies and not any(re.search(p,compact(row["issuer"])) for p in companies):
+            continue
+        # Use the reported fiscal period, never the date the announcement was posted.
+        covered=period_tags(compact(row["title"]))
+        if any(not wanted.issubset(actual) for wanted,actual in zip(periods,covered)):
+            continue
+        scoped.append(row)
+    return scoped
 
 
 def review_candidates(items,text):

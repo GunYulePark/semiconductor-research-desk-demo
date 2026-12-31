@@ -1350,6 +1350,17 @@ const verification=$('verification');
 let evaluationTicket=0;
 $('verify').onclick=()=>navigate('verify');
 $('day').addEventListener('input',()=>{if(!verification.hidden)showVerification();});
+function verificationLink(row){
+  const a=row.actual;
+  let text=a.conversion;
+  if(a.source==='DART 연결 분기보고서')text=text.split('백만원')[0];
+  if(a.source==='디일렉 · 실적 콜 보도'){
+    // Complete the reviewed Korean words for text-fragment word boundaries.
+    const endings={'DRAM ASP':'을','NAND 출하':'하였습니다','NAND ASP':'하며'};
+    text+=endings[row.metric]||'';
+  }
+  return a.url+'#:~:text='+encodeURIComponent(text).replaceAll('-','%2D');
+}
 function verdictState(r){
   if(r.approved)return '승인';
   if(!r.summary)return r.note?'판단 보류':'미확인';
@@ -1367,7 +1378,7 @@ function compareTable(parent,title,rows,inspect){
   for(const item of titles)add(head,'th',item);
   for(const r of rows){
     const tr=add(table,'tr','');
-    const select=button(add(tr,'td',''),r.source.broker,()=>inspect(r,tr));
+    const select=button(add(tr,'td',''),r.source.broker,()=>{inspect(r,tr);if(window.innerWidth<=1050)verification.querySelector('iframe')?.scrollIntoView({block:'center'});});
     select.setAttribute('aria-label',r.source.broker+' '+r.metric+' 대조');
     add(tr,'td',r.metric);
     add(tr,'td',amount?formatValue(r.expected):r.expected+'%');
@@ -1413,11 +1424,17 @@ async function showVerification(focus){
       right.replaceChildren();
       add(right,'h2',row.source.broker+' · '+row.metric);
       const f=row.source;
-      link(right,'사전 전망 · '+f.published+' · PDF '+f.page+'쪽',f.url);
+      const href=inputHref(row.key.split('-')[0],row.metric);
+      link(right,'사전 전망 원문 위치 · '+f.published+' · '+f.page+'쪽',href);
       add(right,'p',f.value+' '+f.unit+(row.group==='손익'?' × 10 = '+formatValue(row.expected)+'억 원':''));
+      const frame=add(right,'iframe','');
+      frame.title=f.broker+' '+row.metric+' 전망 원문';
+      frame.referrerPolicy='no-referrer';
+      frame.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');
+      frame.src=href;
       if(row.actual){
         const a=row.actual;
-        link(right,a.source+' · '+a.published,a.url);
+        link(right,a.source+' · '+a.published,verificationLink(row));
         add(right,'blockquote',a.conversion);
         add(right,'div',a.location,'muted');
         if(a.source==='DART 연결 분기보고서'){
@@ -1453,7 +1470,7 @@ async function showVerification(focus){
         add(detail,'summary','판정 근거 '+h.refs.length+'건 및 한계');
         for(const key of h.refs){
           const ref=row[key];
-          link(detail,(key==='source'?ref.broker+' 표 '+ref.page+'쪽':ref.source)+' · '+ref.published,ref.url);
+          link(detail,(key==='source'?ref.broker+' '+ref.page+'쪽':ref.source)+' · '+ref.published,key==='source'?href:verificationLink(row));
           add(detail,'p',key==='source'?'원문 좌표 '+ref.bbox.join(', ')+' pt':ref.location);
         }
         add(detail,'p',h.evidence_limit,'muted');

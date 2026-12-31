@@ -238,6 +238,34 @@ function quarterCellUrl(q,section,cell){
   const second=q.endsWith('Q1')&&cell.span==='누적'&&cell.col===3;
   return section.url+'#:~:text='+(second?raw+'-,':'')+raw;
 }
+function paymentMatches(result,history,day){
+  try{
+    const {q,period,sources,paid}=result;
+    if(!/^20\d\dQ[1-4]$/.test(q)||!['3개월','누적'].includes(period)||
+       result.scope!=='연결'||result.issuer!=='SK하이닉스'||result.unit!=='백만원'||
+       !Number.isSafeInteger(paid)||paid<0||result.published!==sources[0].published)return false;
+    const derived=period==='3개월'&&!q.endsWith('1');
+    if(result.method!==(derived?'ytd_difference':'reported')||
+       sources.length!==(derived?2:1)||sources.length!==history.length)return false;
+    for(const [i,r] of sources.entries()){
+      const cell=r.cell;
+      const raw='('+(-cell.value).toLocaleString('ko-KR')+')';
+      const year=q.slice(0,4);
+      const end=['03.31','06.30','09.30','12.31'][Number(r.q.at(-1))-1];
+      if(!cell.period.includes(year+'.01.01')||!cell.period.includes(year+'.'+end))return false;
+      const target='%28'+encodeURIComponent(raw.slice(1,-1))+'%29';
+      if(r.q!==(i?q.slice(0,-1)+(Number(q.at(-1))-1):q)||r.published>day||
+         (i&&r.published>=result.published)||!/^\d{14}$/.test(r.receipt)||
+         r.receipt.slice(0,8)!==r.published.replaceAll('-','')||
+         !Number.isSafeInteger(cell.value)||cell.value>=0||cell.raw!==raw||
+         cell.label!=='유형자산의 취득'||cell.unit!=='백만원'||cell.col!==2||
+         !r.section.url.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+r.receipt+'&')||
+         r.link!==r.section.url+'#:~:text='+target||r.link!==history[i].url||
+         history[i].published!==r.published)return false;
+    }
+    return paid===-sources[0].cell.value+(derived?sources[1].cell.value:0);
+  }catch{return false;}
+}
 function showPayment(result){
   const box=add($('facts'),'div','','quarterAmount paymentAmount');
   $('state').textContent=result.method==='reported'?'실제 공시 · 누적 유출':'당분기 지급액 · 공시 2건';
@@ -247,7 +275,13 @@ function showPayment(result){
   const anchors=add(box,'div','','line quarterLinks');
   const viewer=$('viewer');
   const operands=result.sources.map(r=>(-r.cell.value).toLocaleString('ko-KR'));
-  add(viewer,'p',operands.join(' − ')+' = '+result.paid.toLocaleString('ko-KR')+' 백만원');
+  const formula=add(viewer,'p',operands.length===2?'당분기 지급액　':'누적 지급액　','paymentFormula');
+  for(const [i,r] of result.sources.entries()){
+    if(i)formula.append(' − ');
+    link(formula,operands[i],r.link).setAttribute('aria-label',r.q+' 누적 유출 규모 '+operands[i]+' 백만원 원문');
+  }
+  if(operands.length===2)formula.append(' = '+result.paid.toLocaleString('ko-KR'));
+  formula.append(' 백만원');
   add(viewer,'p','현금흐름표 괄호는 유출입니다. '+(operands.length===2?'당기 누적 유출에서 직전 누적 유출을 뺍니다. ':'누적 유출 규모를 사용합니다. ')+'개별 계약 지급액이나 투자 계획과 구분합니다.');
   for(const r of result.sources){
     link(anchors,r.q+' 누적 원문',r.link);
@@ -259,6 +293,7 @@ function showPayment(result){
   }
 }
 function render({intent:q,payment_evidence:payment,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
+  if(payment?.state==='verified'&&!paymentMatches(payment,history,$('day').value)){rejectCell();return;}
   for(const fact of facts){
     const template=document.createElement('template');
     template.innerHTML=fact.html;

@@ -747,18 +747,32 @@ function interimPanel(host){
     }
   }).catch(()=>{out.textContent='분기 자료를 검증하지 못했습니다. 기준일을 다시 선택해 주세요.';});
 }
+function filingAmountLink(td,ref,key){
+  const cell=ref.cells[key],url=new URL(cell.link);
+  if(url.origin!=='https://dart.fss.or.kr'||url.pathname!=='/report/viewer.do'||
+     url.searchParams.get('rcpNo')!==ref.receipt||!Number.isSafeInteger(cell.value)||
+     cell.raw!==cell.value.toLocaleString('en-US')||url.hash!=='#:~:text='+encodeURIComponent(cell.raw))throw Error();
+  td.replaceChildren();
+  link(td,cell.raw,cell.link);
+}
+
+function knownNotice(parent,row,day){
+  const ref=row.known_preliminary;
+  if(!ref)return;
+  if(ref.backtest!==false||ref.published>day||!/^2026Q[123]$/.test(row.q)||
+     ref.receipt.slice(0,8)!==ref.published.replaceAll('-',''))throw Error();
+  const box=add(parent,'aside',row.q+' · '+ref.published+' 잠정치 공개 후 모의 · 예측력 평가 제외','knownNotice');
+  for(const [k,label] of [['sales','매출'],['profit','영업이익']]){
+    box.append(' · '+label+' ');
+    filingAmountLink(add(box,'span',''),ref,k);
+  }
+  box.append(' 백만원');
+}
+
 async function preliminaryNotice(parent,day,projection){
   const quarters=projection.filter(s=>/^2026Q[123]$/.test(s.q)&&s.timing.state==='ended').map(s=>s.q);
   if(!quarters.length)return;
   const host=add(parent,'section','잠정 공시 확인 중…','preliminaryNotice');
-  function amountLink(td,ref,key){
-    const cell=ref.cells[key],url=new URL(cell.link);
-    if(url.origin!=='https://dart.fss.or.kr'||url.pathname!=='/report/viewer.do'||
-       url.searchParams.get('rcpNo')!==ref.receipt||!Number.isSafeInteger(cell.value)||
-       cell.raw!==cell.value.toLocaleString('en-US')||url.hash!=='#:~:text='+encodeURIComponent(cell.raw))throw Error();
-    td.replaceChildren();
-    link(td,cell.raw,cell.link);
-  }
   try{
     const data=await fetchData('/preliminary?day='+day+'&basis=published');
     if(!host.isConnected)return;
@@ -781,8 +795,8 @@ async function preliminaryNotice(parent,day,projection){
       for(const [k,label] of [['sales','매출'],['profit','영업이익']]){
         if(f&&f.difference[k]!==f.cells[k].value-r.cells[k].value)throw Error();
         const tr=predRow(table,[label,'—','—',f?f.difference[k].toLocaleString('ko-KR'):'—']);
-        amountLink(tr.cells[1],r,k);
-        if(f)amountLink(tr.cells[2],f,k);
+        filingAmountLink(tr.cells[1],r,k);
+        if(f)filingAmountLink(tr.cells[2],f,k);
       }
       add(box,'small','실제 수집 (KST) · 잠정 '+r.ready.slice(0,19).replace('T',' ')+(f?' · 정기 '+f.collected.slice(0,19).replace('T',' '):''));
     }
@@ -811,6 +825,12 @@ function rollingPanel(host){
   horizon.setAttribute('aria-label','모의 기간');
   for(let n=1;n<=4;n++)horizon.add(new Option(n+'개 분기',n));
   horizon.value='4';
+  const dateLine=add(panel,'div','','line');
+  const asOf=add(add(dateLine,'label','연결 손익 전용 기준일 (KST) '),'input','');
+  asOf.type='date';asOf.id='rollingAsOf';asOf.value=$('day').value;
+  asOf.style.width='155px';asOf.required=true;
+  button(dateLine,'전체 기준일로 복귀',()=>{asOf.value=$('day').value;resetPath();});
+  add(panel,'p','이 날짜는 연결 손익과 증분 투자에만 적용됩니다. 날짜를 바꾸면 입력값이 초기화됩니다.','muted');
   add(panel,'p','모의 기준은 2021~2025년 표본에서 기준일까지 공개된 마지막 정기보고서입니다. 2026년 실제 실적은 별도 탭에서 확인하세요. 잠정실적은 반영하지 않습니다. 전사 가격·물량 지수는 모의 가정이며 실제 제품별 단가·출하량과 구분합니다.','muted');
   add(panel,'p','직전 분기 대비 변화를 입력하세요. 가격과 물량은 곱하고 원가율과 판관비 증감은 더해 누적합니다. 기준일 변경 시 초기화됩니다.');
   const names={price_pct:'가격 (%)',volume_pct:'물량 (%)',cost_pp:'원가율 (%p)',sga_delta:'판관비 (백만원)'};
@@ -829,13 +849,13 @@ function rollingPanel(host){
     }
     return {label,fields,card};
   });
-  button(panel,'모의 가정 초기화',setupModel);
+  button(panel,'모의 가정 초기화',resetPath);
   const result=add(panel,'div','');
   result.id='rollingResult';
   const draft={},cashCache={};
   let ticket=0;
   async function calculatePath(){
-    const id=++ticket,day=$('day').value;
+    const id=++ticket,day=asOf.value;
     result.replaceChildren();
     editors.forEach((e,i)=>{e.card.hidden=i>=Number(horizon.value);});
     if(!day)return;
@@ -885,6 +905,12 @@ function rollingPanel(host){
       rollingReview(result,day,steps,data);
     }catch{if(id===ticket)add(result,'aside','계산 실패 · 엔진과 자료를 확인하세요.');}
   }
+  function resetPath(){
+    for(const e of editors)for(const f of Object.values(e.fields))f.value='0';
+    for(const k of Object.keys(draft))delete draft[k];
+    calculatePath();
+  }
+  asOf.oninput=resetPath;
   horizon.onchange=calculatePath;
   calculatePath();
 }
@@ -1080,7 +1106,7 @@ function rollingReview(parent,day,steps,path){
          result.rows.length!==path.projection.length||result.rows.some((r,i)=>!matchesReview(r,path.projection[i],include_interim)))throw Error();
       add(area,'h3','결과 확인일 '+review_day+' · 백만원');
       if(include_interim)add(area,'p','2026년 공시일 기준 사후 재구성 · 실제 금액을 누르면 DART 해당 셀이 열립니다.','muted');
-      for(const row of result.rows)releaseWarning(area,row,day);
+      for(const row of result.rows){releaseWarning(area,row,day);knownNotice(area,row,day);}
       const body=predTable(area,['분기','항목','모의','실제','실제 − 모의']);
       for(const row of result.rows){
         if(!row.actual){
@@ -1205,6 +1231,7 @@ function investmentReview(parent,body,original){
         add(area,'aside','모의 경로나 기준 자료가 바뀌었습니다. 다시 계산하세요.');return;
       }
       add(area,'h3',review_day+' 공개 기준 · 백만원');
+      for(const row of response.review.rows)knownNotice(area,row,body.day);
       const table=predTable(area,['분기','항목','실제','실제 − 투자 전','실제 − 투자 후']);
       const review=response.review;
       if(review.review_day!==review_day||review.realized_project_effect!==null||

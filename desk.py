@@ -113,12 +113,12 @@ def run_browser(path,payload):
             raise ValueError("모든 가정을 입력하세요.")
         values=[{k:number(s[k],*v) for k,v in limits.items()} for s in steps]
         if path=="/quarters/compare":
-            return compare_path(data["quarters"],day,values,review_day,review_statements(review_day,include))
+            return compare_path(data["quarters"],day,values,review_day,review_statements(review_day,include),known_preliminary(day,include))
         result=project(data["quarters"],day,values)
         if path=="/quarters/investment" and result["available"]:
             result=combine_investment(result,case,first,confirmed,simulate(case))
             if review_day:
-                comparison=compare_path(data["quarters"],day,values,review_day,review_statements(review_day,include))
+                comparison=compare_path(data["quarters"],day,values,review_day,review_statements(review_day,include),known_preliminary(day,include))
                 result["review"]=review_investment(result,comparison)
         return result
     if path=="/reports/review":
@@ -1289,6 +1289,8 @@ def preliminary_result(day, basis, releases, regular):
         rows.append(dict(item, ready=ready.isoformat(), filed=filed))
     return dict(day=day.isoformat(), basis=basis, timezone='Asia/Seoul', precision='day', issuer='SK하이닉스', scope='연결', unit='백만원', rows=rows)
 
+preliminary=NS(reviewed=lambda:data['preliminary'])
+
 interim_view=NS(view=lambda day,basis:interim_result(day,basis,data['interim']),ir_result=ir_result)
 
 def release_notice(q, day):
@@ -1500,7 +1502,14 @@ def broker_review(day, comparison, rows):
         result['reviews'].append(dict(id=report['id'], forecast=report, gaps=gaps, model_profit_bridge=factors))
     return result
 
-def compare_path(rows, day, steps, review_day, outcomes=()):
+def known_preliminary(day, include):
+    """Only releases already public when the assumptions were set, before the regular filing."""
+    if not include or day.year < 2026:
+        return {}
+    snapshot = preliminary_result(day, 'published', preliminary.reviewed(), interim_view.view(day, 'published'))
+    return {r['q']: dict(published=r['published'], receipt=r['receipt'], ready=r['ready'], cells=r['cells'], backtest=False) for r in snapshot['rows'] if r['filed'] is None}
+
+def compare_path(rows, day, steps, review_day, outcomes=(), announced=None):
     """Only the frozen series enters project(). Additional outcomes are review-only."""
     if outcomes and any((r['q'] > '2025Q4' for r in rows)):
         raise ValueError('모의 기준에 사후 공시가 포함되어 있습니다.')
@@ -1522,6 +1531,11 @@ def compare_path(rows, day, steps, review_day, outcomes=()):
         q = step['q']
         actual = known.get(q)
         row = dict(q=q, simulation=step['values'], timing=step['timing'], actual=None, difference=None, bridge=None, sources=[], status='unavailable')
+        if announced and q in announced:
+            notice = announced[q]
+            if notice['published'] > day.isoformat() or notice['backtest'] is not False or (actual and actual['published'] <= day.isoformat()):
+                raise ValueError('잠정 공시 시점 불일치')
+            row['known_preliminary'] = notice
         if actual and actual['published'] <= day.isoformat() and (q in added):
             row['status'] = 'already_reported'
             row['published'] = actual['published']
@@ -1581,6 +1595,8 @@ def review_investment(result, comparison):
                 after = actual - scenario['combined_' + key]
                 gaps[key] = dict(actual=actual, before_gap=before, after_gap=after)
         row = dict(q=match['q'], status=match['status'], sources=match['sources'], gaps=gaps)
+        if 'known_preliminary' in match:
+            row['known_preliminary'] = match['known_preliminary']
         if match['status'] == 'already_reported':
             row['published'] = match['published']
         reviewed.append(row)

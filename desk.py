@@ -271,9 +271,54 @@ def period_tags(text):
     return years,quarters
 
 
-def reviewed_scope(docs,text):
-    """Constrain explicit earnings-release requests before lexical or semantic search."""
+def topic_scope(docs,text):
+    """Keep concrete contact, usage and segment requests tied to the same record."""
     q=compact(text)
+    phone=bool(re.search(r"전화번호|연락번호|전화문의|직통번호|phonenumber",q))
+    email=bool(re.search(r"이메일|메일주소|e-?mail",q))
+    contact=phone or email or re.search(r"연락처|문의처|contactdetails",q)
+    usage=re.search(r"소비량|사용량|소모량|취수량|배출량|consumption",q)
+    resources=[p for p in (r"초순수|ultrapurewater|upw",r"전력|전기량|electricity",
+                            r"용수|물사용|(?<!ultrapure)water",r"온실가스|탄소|co2") if re.search(p,q)]
+    segments=[]
+    if re.search(r"부문|사업부|사업별|segment",q):
+        aliases=(r"dram|디램|d램",r"nand|낸드",r"스마트폰|smartphone",r"파운드리|foundry",
+                 r"디스플레이|display",r"메모리|memory",r"시스템반도체|systemlsi")
+        segments=[p for p in aliases if re.search(p,q)]
+        if re.search("메모리|memory",q):
+            segments.extend(aliases[:2])
+        if not segments:
+            segments=[re.escape(s) for s in re.findall(r"([a-z0-9가-힣]{2,})\s*(?:부문|사업부)",text.casefold())
+                      if s not in ("전체","전사","모든","각각","주요")]
+    if not (contact or usage or segments):
+        return docs
+    companies=[p for p in COMPANIES.values() if re.search(p,q)]
+    metric_query=q.replace("영업익","영업이익").replace("평균판매단가","평균판매가격")
+    measures=[p for p in MEASURES.values() if re.search(p,metric_query)]
+    def relevant(row):
+        body=compact(row["title"]+" "+row["excerpt"])
+        if companies and not any(re.search(p,compact(row["issuer"])+body) for p in companies):
+            return False
+        if contact:
+            number=re.search(r"\d{2,4}[-.)]\d{3,4}-\d{4}",body)
+            address=re.search(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}",body)
+            if (phone and not number) or (email and not address) or not (number or address):
+                return False
+        if usage:
+            if resources and not all(re.search(p,body) for p in resources):
+                return False
+            if not re.search(r"소비량|사용량|소모량|취수량|배출량|consumption|[0-9](?:[kmgt]?wh|m3|톤)",body):
+                return False
+        if segments and not any(re.search(p,body) for p in segments):
+            return False
+        return not segments or not measures or any(re.search(p,body) for p in measures)
+    return [row for row in docs if relevant(row)]
+
+
+def reviewed_scope(docs,text):
+    """Apply topic and earnings-release constraints before lexical or semantic search."""
+    q=compact(text)
+    docs=topic_scope(docs,text)
     if not re.search(r"실적발표|결산발표|earningsrelease|financialresults",q):
         return docs
     if re.search(r"발표(?:이?전(?!문|체)|에앞서)|발표대비|전망과|추정치와",q):

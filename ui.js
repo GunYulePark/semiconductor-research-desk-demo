@@ -198,8 +198,12 @@ function showQuarter(row){
   add(box,'small',row.published+' 공개 기준 · '+(derived?'연간 − 3분기 누적':'원문 금액'));
   if(row.basis==='published'){
     add(box,'small','공시일 기준 사후 재구성 · 원문 확보 '+collectionStamp(row.collected));
-    const ref=row.sources[0];
-    link(box,'DART 원문 금액',quarterCellUrl(ref.q,ref.section,ref.cell));
+  }
+  const refs=quarterRefs(row);
+  const anchors=add(box,'div','','line quarterLinks');
+  for(const {ref,role,url} of refs){
+    const label=refs.length===1?'DART 원문 금액':role+' · '+ref.q+' '+ref.cell.span;
+    link(anchors,label,url);
   }
   const equation=(refs,n)=>refs.map(x=>'('+fmt(x.cell.value)+')').join(' − ')+' = '+fmt(n)+' '+row.unit;
   if(derived)add(v,'p',equation(row.sources,row.value));
@@ -207,13 +211,12 @@ function showQuarter(row){
     add(v,'strong','3개월 공시액과 누적 차감값이 다릅니다.');
     add(v,'p',equation(gap.sources,gap.value)+' · 공시액과의 차이 '+fmt(gap.gap)+' '+row.unit+' · 원인 미확인, 공시액 유지');
   }
-  for(const [i,r] of row.sources.concat(gap?.sources||[]).entries()){
+  for(const {ref:r,role,url:target} of refs){
     const cell=r.cell, section=r.section;
     const block=add(v,'details','','quarterRef');
-    const role=derived?['연간','차감'][i]:['원문','대조 누적','대조 차감'][i];
     add(block,'summary',role+' · '+r.q+' '+cell.span+' · '+cell.raw+' '+row.unit);
     add(block,'p',section.section+' · '+cell.label+' · 표 '+cell.table+' · '+cell.row+'행 '+cell.col+'열');
-    for(const [name,url] of [['DART 원문 금액 ↗',quarterCellUrl(r.q,section,cell)],[r.published+' 접수 '+r.receipt+' ↗',r.main]]){
+    for(const [name,url] of [['DART 원문 금액 ↗',target],[r.published+' 접수 '+r.receipt+' ↗',r.main]]){
       const link=add(block,'a',name);
       link.href=url;link.target='_blank';link.rel='noreferrer';
     }
@@ -221,6 +224,13 @@ function showQuarter(row){
   }
 }
 
+function quarterRefs(row){
+  if(!row)return [];
+  const roles=row.method==='annual_less_q3_ytd'?['연간','차감']:['공시','대조 누적','대조 차감'];
+  return row.sources.concat(row.gap_check?.sources||[]).map((ref,i)=>({
+    ref,role:roles[i],url:quarterCellUrl(ref.q,ref.section,ref.cell)
+  }));
+}
 function quarterCellUrl(q,section,cell){
   // In reviewed Q1 income tables the adjacent three-month and YTD amounts coincide.
   const raw=encodeURIComponent(cell.raw);
@@ -280,6 +290,7 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
     add(timeline,'h3','공개 이력 · '+history.length+'개 근거');
     if(!facts.length&&!announcement&&!quarter&&!error)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
     if(q.forecast_only)$('state').textContent='증권사 추정 · 실제값 제외';
+    const refs=quarterRefs(quarter||comparison);
     for(const item of history){
       const line=add(timeline,'div','','entry');
       if(contractLinks(line,item,item.detail,item.published+' · '+item.source+' · '+item.kind))continue;
@@ -289,8 +300,9 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
       const broker=item.kind==='증권사 추정'&&({'DS투자증권':'ds','교보증권':'kyobo'})[item.source];
       const label=q.metric==='출하'?q.product+' 출하':q.metric;
       const fact=facts.find(f=>f.url===item.url&&item.detail.endsWith(' / '+f.raw+' '+f.unit));
-      const interim=quarter?.basis==='published'&&quarter.sources[0];
-      if(interim&&item.url===interim.section.url)a.href=quarterCellUrl(interim.q,interim.section,interim.cell);
+      const original=refs.find(({ref,role})=>item.kind==='DART 연결 · '+role&&
+        item.url===ref.section.url&&item.published===ref.published);
+      if(original)a.href=original.url;
       else if(fact)a.href=factHref(fact);
       else if(broker&&inputAnchors.ds[label])a.href=inputHref(broker,label);
       else if(announcement&&item.url===announcement.url)a.href=$('announcement').querySelector('a').href;

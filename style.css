@@ -377,3 +377,5 @@ header #day{color:#162941;font-size:14px;font-weight:600}
 .interimAnalysis summary{font-size:14px;color:#075e56}
 .interimDetail{display:grid;gap:4px;padding:8px 0;border-bottom:1px solid #d7e6e4;font-variant-numeric:tabular-nums}
 .interimDetail a{font-size:14px;width:fit-content}
+
+.quarterAmount .quarterLinks{justify-content:flex-start;gap:6px 12px;flex-wrap:wrap;margin-top:7px;font-size:14px}

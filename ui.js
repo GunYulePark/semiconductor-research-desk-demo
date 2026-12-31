@@ -1098,6 +1098,14 @@ function asOf(day){
   $('day').value=day;
   $('day').dispatchEvent(new Event('input'));
 }
+function supplyLink(parent,item){
+  const version='8c344978b1c6662f31120003f2e5d62b20d5c97c4a6a02afc24d8e9025004016';
+  if(item.digest!==version||item.source!=='DS투자증권'||!item.url.endsWith('#page=1')){
+    add(parent,'aside','공급 전망 판본 미확인 · 원문 연결 보류');
+    return;
+  }
+  link(parent,item.source+' · '+item.published+' · 1쪽 공급 전망 위치',inputTarget('ds','supply'));
+}
 function link(parent,text,url){
   const node=add(parent,'a',text+' ↗');
   node.href=url;node.target='_blank';node.rel='noreferrer';return node;
@@ -1266,8 +1274,7 @@ function displayPublic(data,impact,day,bar,left,right){
   link(right,impact.contract.issuer+' · '+impact.contract.published+' 원공시',impact.contract.url);
   add(right,'blockquote',impact.contract.excerpt.join(' / '));
   add(right,'p',impact.kind);
-  link(right,impact.source+' · '+impact.published+' 1쪽',impact.url);
-  add(right,'p',impact.extract);
+  supplyLink(right,impact);
   add(right,'p',impact.period+'에 계약기간과 공급 전망 시점이 겹칩니다. HBM 제품군까지 일치하지만 특정 장비가 해당 제품에 사용된다는 근거는 없습니다.');
   for(const [key,reason] of impact.drivers)add(right,'div',key+' · '+reason,'muted');
   add(right,'aside','재검토 후보입니다. 회사 일정과 추정치는 그대로 유지합니다.');
@@ -1593,7 +1600,13 @@ async function loadBrief(){
           }catch{seen.disabled=false;seen.textContent='판본 확인 후 다시 시도';}
         });
         add(card,'p',i.driver+'　·　'+i.question);
-        link(card,i.source+' · '+i.published,i.url);
+        if(i.kind==='예상 일정'&&i.locator==='1쪽 · HBM3e 12단'){
+          supplyLink(card,i);
+          continue;
+        }
+        const url=i.url==='https://news.skhynix.co.kr/3q-2024-business-results/'?
+          i.url+'#:~:text='+encodeURIComponent(i.quote):i.url;
+        link(card,i.source+' · '+i.published,url);
         const proof=add(card,'details','');
         add(proof,'summary','근거 문장과 위치');
         add(proof,'blockquote',i.quote);

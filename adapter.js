@@ -7,8 +7,12 @@ const resource = async (file,options) => {
 const snapshotDigests=Object.freeze({"2022-07-01":"a1b6f4e5204c6749723c004121a2d729f1207a532ff443be111b449d2a349615","2024-07-20":"906be22de3e956e0124bec0b433ce00350e6319103a2929e4193d602d0b588d4","2024-07-25":"f8a118118d81dd86f027453736ffe97f55dd3696f2db6bda9b9a661b31611fc2","2024-07-26":"424b4d758f45c9c4f5ec2a39259f0138773fc9095ad3d94704257ca6e3fa5974","2024-08-14":"ed240046d8d8a807c673c8450d19a3723835ece251a242769a25ca73a597b82e","2024-09-24":"c194f7a0bd74fc8993cff00cbfc9bbfa852e9559407cac6cc5151ff26bce4582","2024-09-25":"51ba4c01a800baadfccf44f94ebb92b4fcf2cb3180e1b90dafd7108a00e89e59","2024-09-26":"a473378ebea874f7bef52e33f1f86f653c39b893be4dce494b1d96303d1edc77","2024-10-02":"b4b53473f06d7f609db0ea4f7ad72ab1db61cbc1b592fd32bae6bde1db8b4adb","2024-10-05":"3d04bccd5bd8e668a88432aafedc208b2b1daff73cccb3d27ba805efd9eb4633","2024-10-07":"f5f7f023cf95f0ca36e88b6ee11d44c4f2609c9e25b41eb357d06fcae6e7c66f","2024-10-15":"40794d525541b81c16ddfbf8cdf18f6bd30796f4b560d64121143a7d0e0f3ab5","2024-10-24":"791b55e7a65613ea21fc4963fb0535e9d99ac709eca2b1863ada46f591050230","2024-11-14":"41b8ba3e39ffd8f59ab9d32db3707f3c5f6ac6388db15fd0d7ea8f2320ecdd7f","2024-11-15":"2db6627d1a4754bfc7be678b01fd57d1ef1d2521f7dd043b74d39857c76a34f2","2026-03-17":"8484298165e1aee3aa9d9335cc059fbe7ce4f6f1e3123d3ba3e25b501f054135","2026-07-01":"2d39cead5488700f8b44bf3b530a45278f36d09678434a477d4781b99168fe22","2026-12-29":"564f81365eff6fe7e6eeba1923a85ee58cfe5a41cc8e438a2d7797ddaef9eada","2026-12-30":"0faf9a9ec04424110a7edad77cfc6da2b2e47d9a4390fc6c544b0dda144fd037","2026-12-31":"2bcf73359cdfc9bd3b9bd87e38348cb0c1e2c7b0b69075858a713be75dcca906"});
 const retryDays=new Set();
 class BuildMismatch extends Error {}
+let offlineArchive=false;
 async function verifiedText(file,expected,retry=false){
   const response=await resource(file,retry?{cache:'reload'}:undefined);
+  if(file==='initial.json'&&location.hostname==='127.0.0.1'){
+    offlineArchive=response.headers.get('X-Desk-Archive')==='offline';
+  }
   const bytes=await response.arrayBuffer();
   const digest=await crypto.subtle.digest('SHA-256',bytes);
   const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
@@ -77,7 +81,18 @@ function unavailable(error){
   notice.append(retry);
   return null;
 }
-let engine=boot().catch(unavailable);
+async function startEngine(){
+  if(location.hostname==='127.0.0.1'){
+    const cached=await initial;
+    if(offlineArchive){
+      notice.textContent=readyText+' · 오프라인 보관본 · 공시와 IR 질문, 전망 비교를 볼 수 있습니다. 새 계산과 검색은 지원하지 않습니다.'+
+        (cached?'':' 첫 화면 자료 검증 실패.');
+      return null;
+    }
+  }
+  return boot();
+}
+let engine=startEngine().catch(unavailable);
 const cancelVoice=()=>{};
 async function deskFetch(url,opts={}){
   const u=new URL(url,location.href), path=u.pathname;

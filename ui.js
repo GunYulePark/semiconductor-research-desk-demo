@@ -376,9 +376,14 @@ function showSource(report,label,day,box=$('source')){
   const f=report.values[label];
   box.replaceChildren();
   add(box,'strong',report.broker+' · '+label+' · '+f.raw.replace(/,$/,'')+' ('+f.unit+')');
-  const link=add(box,'a','PDF '+f.page+'쪽 열기 ↗');
-  link.target='_blank';link.rel='noreferrer';link.href=report.url+'#page='+f.page;
-  add(box,'p',f.period+' · 좌표 '+f.bbox.join(', ')+' pt','muted');
+  const href=inputHref(report.id,label);
+  link(box,'원문 위치 새 탭에서 열기',href);
+  add(box,'p',f.period+' · '+f.page+'쪽 · 좌표 '+f.bbox.join(', ')+' pt','muted');
+  const frame=add(box,'iframe','');
+  frame.title=report.broker+' '+label+' 원문 위치';
+  frame.referrerPolicy='no-referrer';
+  frame.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');
+  frame.src=href;
   add(box,'p','SHA-256 '+report.sha256,'muted');
   
 }
@@ -406,9 +411,10 @@ async function loadReports(){
       add(col,'div',reports[0].values[label].unit,'muted');
       for(const r of reports){
         const f=r.values[label];
-        const b=button(add(tr,'td',''),f.raw.replace(/,$/,''),()=>{
+        const b=button(add(tr,'td',''),f.raw.replace(/,$/,''),event=>{
           for(const other of table.querySelectorAll('button'))other.classList.remove('active');
           b.classList.add('active');showSource(r,label,day);
+          if(event?.isTrusted)$('source').querySelector('iframe').scrollIntoView({block:'center'});
         });
         b.setAttribute('aria-label',r.broker+' '+label);
       }
@@ -420,7 +426,46 @@ async function loadReports(){
     add(source,'h2','원문 근거');
     add(source,'div','').id='source';
     table.querySelector('button').click();
+    if(reports.length===2)showBrokerBridge(day,ticket);
   }catch{add(wrap,'p','리포트 조회에 실패했습니다.');}
+}
+
+async function showBrokerBridge(day,ticket){
+  const panel=add(view,'section','','brokerBridge');
+  add(panel,'h2','가격과 출하 가정으로 설명되는 차이');
+  const body=add(panel,'div','공통 모형 계산 중…');
+  try{
+    const data=await fetchData('/reports/bridge?day='+day);
+    if(ticket!==generation||!panel.isConnected)return;
+    if(!data.available||data.day!==day||data.mode!=='common_basis_simulation')throw Error();
+    body.replaceChildren();
+    add(body,'p','모의 분석 · 교보증권에서 DS투자증권으로 가격과 출하 가정만 바꿨습니다. 두 보고서의 발행일이 달라 차이의 원인을 확정할 수 없습니다.');
+    const table=predTable(body,['십억원','발표 전망 차이\nDS − 교보','공통 모형 효과','미설명분']);
+    for(const [name,r] of Object.entries(data.totals)){
+      predRow(table,[name,...[r.published_change,r.modeled_change,r.unexplained].map(amount)]);
+    }
+    add(body,'p','미설명분 = 발표 전망 차이 − 공통 모형 효과. 실제 실적과의 오차는 포함하지 않습니다.','muted');
+    const detail=add(body,'details','');
+    add(detail,'summary','제품별 가격·출하 효과와 공통 입력 원문');
+    const factors=predTable(detail,['항목','교보 → DS\n전분기 대비','매출 증감','영업이익 증감']);
+    for(const effect of data.effects){
+      const a=data.assumptions.find(x=>x.key===effect.key);
+      const name=a?a.label:effect.key.split('_')[0].toUpperCase()+' 가격 × 출하';
+      predRow(factors,[name,a?a.before+'% → '+a.after+'%':'교차 효과',amount(effect.sales),amount(effect.profit)]);
+    }
+    add(detail,'p','제품별 전기 매출에 가격과 출하 배수를 곱합니다. 두 변화율을 함께 바꿀 때 추가로 발생한 매출은 교차 효과로 분리합니다. 영업이익 증감은 매출 증감에 2분기 매출총이익률을 곱한 값입니다.');
+    for(const [kind,labels] of [['ds',['DRAM 전기매출','NAND 전기매출','기타 매출']],['dart',['매출','매출원가','판관비']]]){
+      const row=add(detail,'div','','cashLine');
+      add(row,'strong',kind==='ds'?'DS 공통 입력 · 십억원':'DART 2분기 · 백만원');
+      for(const label of labels){
+        const f=kind==='ds'?data.reports[1].values[label]:data.previous[label];
+        link(row,label+' '+f.raw,inputHref(kind,label));
+      }
+    }
+    add(detail,'p','공통 모형은 2분기 연결 매출원가율과 판관비를 고정합니다. 위 전망표의 숫자를 선택하면 각 보고서의 원문 위치가 열립니다.','muted');
+  }catch{
+    body.textContent='공통 모형 계산을 확인할 수 없습니다. 위 표에서 발표 전망과 원문을 확인하세요.';
+  }
 }
 
 ;
@@ -790,7 +835,7 @@ const inputAnchors={
   dart:{"매출":"sales","매출원가":"cost","판관비":"sga"}
 };
 function inputHref(kind,label){
-  return './inputs.html#'+kind+'-'+inputAnchors[kind][label];
+  return './inputs.html#'+kind+'-'+inputAnchors[kind==='kyobo'?'ds':kind][label];
 }
 function setupModel(){
   simulation.replaceChildren();

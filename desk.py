@@ -108,6 +108,15 @@ def run_browser(path,payload):
                 comparison=compare_path(data["quarters"],day,values,review_day)
                 result["review"]=review_investment(result,comparison)
         return result
+    if path=="/reports/bridge":
+        sources=reports.visible(day)
+        ds=[r for r in sources if r["id"]=="ds"]
+        kyobo=[r for r in sources if r["id"]=="kyobo"]
+        if len(ds)!=1 or len(kyobo)!=1:
+            return dict(available=False)
+        if ds[0]!=data["base"]["ds"]:
+            raise ValueError("모형 기준 보고서 불일치")
+        return broker_bridge(day,ds[0],data["base"]["previous"],kyobo[0])
     if path=="/scenario":
         if not visible([data["base"]["ds"]],day):
             return {"available":False}
@@ -785,6 +794,53 @@ def calculate(ds, actuals, req):
         raise ValueError('영향 분해와 총 증감의 합계가 일치하지 않습니다.')
     gaps = {label: base['values'][label] - value(label) for label in ('매출', '영업이익')}
     return dict(base=base, changed=changed, delta=delta, gaps=gaps, inputs=req, bridge=bridge, bridge_formula='single-factor-plus-cross-v1', ds=ds, previous=actuals, formula='qoq-index-v1', unit='십억원')
+
+def broker_bridge(day, ds, actuals, kyobo):
+    """DS minus Kyobo on common inputs, with separate published forecast differences."""
+    fields = {'dram_p': 'DRAM ASP', 'dram_q': 'DRAM 출하', 'nand_p': 'NAND ASP', 'nand_q': 'NAND 출하'}
+    metrics = ('매출', '영업이익')
+    for source, key in ((ds, 'ds'), (kyobo, 'kyobo')):
+        if not source or source['published'] > day.isoformat():
+            return dict(available=False)
+        if source['id'] != key or source['issuer'] != 'SK하이닉스':
+            raise ValueError('추정 출처 불일치')
+        for name in (*fields.values(), *metrics):
+            cell = source['values'][name]
+            if cell['period'] != '3Q24E' or cell['unit'] != ('십억원' if name in metrics else '% QoQ'):
+                raise ValueError('추정 기간 또는 단위 불일치')
+    for label, period in (('DRAM 전기매출', '2Q24'), ('NAND 전기매출', '2Q24'), ('기타 매출', '3Q24E')):
+        field = ds['values'][label]
+        if field['period'] != period or field['unit'] != '십억원':
+            raise ValueError('공통 매출 기준 불일치')
+    if set(actuals) != {'매출', '매출원가', '판관비'}:
+        raise ValueError('공통 원가 근거 누락')
+    for label, fact in actuals.items():
+        if fact['published'] > day.isoformat():
+            return dict(available=False)
+        if fact['metric'] != label or fact['scope'] != '연결' or fact['issuer'] != 'SK하이닉스' or (fact['unit'] != '백만원') or (fact['period'] != '3개월') or (fact['start'] != '2024-04-01') or (fact['end'] != '2024-06-30') or (fact['receipt'] != '20240814001887'):
+            raise ValueError('공통 원가 근거 불일치')
+    before = {k: D(kyobo['values'][label]['value']) for k, label in fields.items()}
+    after = {k: D(ds['values'][label]['value']) for k, label in fields.items()}
+    offsets = {k: before[k] - after[k] for k in fields}
+    model = calculate(ds, actuals, Scenario(day=day, **offsets))
+    old, new = (model['changed'], model['base'])
+    margin = 1 - new['rate'] / 100
+    effects = []
+    for product in ('DRAM', 'NAND'):
+        p, q = (product.lower() + '_p', product.lower() + '_q')
+        price, volume = (-offsets[p] / 100, -offsets[q] / 100)
+        prior = old['factors'][product]['prior']
+        for key, change in ((p, prior * price * (1 + before[q] / 100)), (q, prior * volume * (1 + before[p] / 100)), (product.lower() + '_pq', prior * price * volume)):
+            effects.append(dict(key=key, sales=change, profit=change * margin))
+    totals = {}
+    for label, col in zip(metrics, ('sales', 'profit')):
+        published = D(ds['values'][label]['value']) - D(kyobo['values'][label]['value'])
+        start, end = (old['values'][label], new['values'][label])
+        change = end - start
+        if abs(sum((e[col] for e in effects)) - change) > D('1e-16'):
+            raise ValueError('출처별 효과 합계 불일치')
+        totals[label] = dict(before=start, after=end, modeled_change=change, published_change=published, unexplained=published - change)
+    return dict(available=True, mode='common_basis_simulation', day=day, unit='십억원', formula='kyobo-to-ds-pq-v1', reports=[kyobo, ds], previous=actuals, assumptions=[dict(key=k, label=v, before=before[k], after=after[k], change_pp=-offsets[k]) for k, v in fields.items()], effects=effects, totals=totals, causal_attribution=False)
 
 LABEL = '유형자산의 취득'
 

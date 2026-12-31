@@ -33,7 +33,7 @@ function tabSnapshot(item){
     }
     warning.textContent='화면과 자료의 배포일이 다릅니다. 이 탭의 최근 자료 버튼은 '+latest+' 기준입니다. 새로고침해 최신 배포를 확인하세요.';
   }
-  return {...item,today:latest};
+  return {...item,today:latest,isSnapshot:true};
 }
 document.getElementById('day').addEventListener('input',()=>document.getElementById('snapshotError')?.remove());
 notice.setAttribute('role','status');

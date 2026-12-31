@@ -1105,6 +1105,13 @@ async function fetchData(url, body){
 ;
 const watchView=$('watchView');
 let watchTicket=0;
+let watchReturnDay='';
+const watchTime=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function collectionStamp(value){
+  if(!/(Z|[+-]\d\d:\d\d)$/.test(value)||!Number.isFinite(Date.parse(value)))return '시각 미확인';
+  return watchTime.format(new Date(value))+' KST';
+}
 $('watch').onclick=()=>navigate('monitor');
 $('replay').onclick=()=>navigate('replay');
 $('day').addEventListener('input',()=>{if(!watchView.hidden)loadWatch(watchView.dataset.mode);});
@@ -1152,16 +1159,16 @@ async function loadWatch(mode){
       if(news.status?.error)add(newsPanel,'aside',news.status.error);
       if(news.status?.success){
         const elapsed=Date.now()-Date.parse(news.status.success);
-        const stale=elapsed>2000*data.interval?' · 수집 지연':'';
-        add(newsPanel,'p','최근 수집 '+new Date(news.status.success).toLocaleString('ko-KR')+stale,'muted');
+        const stale=!data.isSnapshot&&elapsed>2000*data.interval?' · 수집 지연':'';
+        add(newsPanel,'p',(data.isSnapshot?'보관본 수집 ':'최근 수집 ')+collectionStamp(news.status.success)+stale,'muted');
       }else if(!news.status)add(newsPanel,'p','회사 뉴스룸 미수집','muted');
       for(const g of news.groups){
         const d=add(newsPanel,'details','');
         add(d,'summary',g.title+' · '+g.posts.length+'건');
         for(const post of g.posts){
           const entry=add(d,'div','','filing');
-          link(entry,post.published.slice(0,19).replace('T',' ')+' KST',post.link);
-          add(entry,'div',post.guid+' · 수집 '+post.collected,'muted');
+          link(entry,collectionStamp(post.published),post.link);
+          add(entry,'div',post.guid+' · 수집 '+collectionStamp(post.collected),'muted');
         }
       }
     }
@@ -1252,9 +1259,21 @@ function noticeNote(entry,info){
 }
 function displayPublic(data,impact,day,bar,left,right){
   add(bar,'strong','실제 공시 · 보관 판본과 DART 수집본');
-  button(bar,'마지막 수집 기준',()=>asOf(data.today));
+  const dates=add(bar,'div','','line');
+  add(dates,'strong','조회일 '+day+' KST');
+  if(day!==data.today){
+    watchReturnDay='';
+    button(dates,'마지막 수집 기준',()=>{watchReturnDay=day;asOf(data.today);});
+  }else if(watchReturnDay){
+    const previous=watchReturnDay;
+    button(dates,previous+'로 복귀',()=>asOf(previous));
+  }
+  const statusText=data.isSnapshot?
+    '공개 보관본 · 실시간 수집 아님. 출처별 수집 시각은 조회일 당시의 수집 상태가 아닙니다.':
+    '수집 상태는 빌드 시점 기준입니다. 출처별 수집 시각과 조회일을 구분합니다.';
+  add(left,'p',statusText,'watchClock');
   add(left,'h2','수집한 공시 · '+data.items.length+'건');
-  add(left,'p','수집 상태는 빌드 시점 기준입니다. 조회일 종료까지 공개된 RSS와 과거 검색 결과를 접수번호로 합칩니다. 최근 100건만 표시하며 검색 범위 밖의 자료는 누락될 수 있습니다.','muted');
+  add(left,'p','조회일 종료까지 공개된 RSS와 과거 검색 결과를 접수번호로 합칩니다. 최근 100건만 표시하며 검색 범위 밖의 자료는 누락될 수 있습니다.','muted');
   for(const feed of data.feeds){
     const row=add(left,'div','','feedStatus');
     link(row,feed.name,feed.source);
@@ -1264,9 +1283,9 @@ function displayPublic(data,impact,day,bar,left,right){
     }
     if(feed.pending)add(row,'div','본문 대기 '+feed.pending+'건');
     const status=feed.error?'수집 오류 · 재시도 필요':feed.late?'최근 성공 후 '+(data.interval*2/60)+'분 초과':'마지막 수집 성공';
-    add(row,'div',feed.last_success?status+' · '+new Date(feed.last_success).toLocaleString('ko-KR'):feed.error?'첫 수집 실패':'미수집','muted');
+    add(row,'div',feed.last_success?status+' · '+collectionStamp(feed.last_success):feed.error?'첫 수집 실패':'미수집','muted');
   }
-  if(!data.items.length)add(left,'p','이 기준일에 해당하는 수집 자료가 없습니다. 최신 수집본은 마지막 수집 기준하세요.');
+  if(!data.items.length)add(left,'p','이 기준일에 해당하는 수집 자료가 없습니다. 조회일을 확인하세요.');
   for(const item of data.items){
     const entry=add(left,'div','','filing');
     link(entry,item.title,item.main);
@@ -1279,7 +1298,7 @@ function displayPublic(data,impact,day,bar,left,right){
       add(d,'summary','첫 열람 구간과 수집 근거');
       add(d,'p',item.excerpt+'…');
       link(d,'본문 '+item.version,item.url);
-      add(d,'div','수집 '+item.collected+' · SHA-256 '+item.digest,'muted');
+      add(d,'div','수집 '+collectionStamp(item.collected)+' · SHA-256 '+item.digest,'muted');
     }else add(entry,'p','본문 미수집 · 다음 실행 재시도');
   }
   add(right,'h2','장비 공시와 전망 연결');

@@ -1586,9 +1586,13 @@ async function showVerification(focus){
       frame.src=href;
       if(row.actual){
         const a=row.actual;
-        link(right,a.source+' · '+a.published,verificationLink(row));
-        add(right,'blockquote',a.conversion);
-        add(right,'div',a.location,'muted');
+        const amount=row.group==='손익';
+        const target=a.source==='DART 연결 분기보고서'?'공시 셀':'원문 문단';
+        link(right,a.source+' · '+a.published+' · '+row.metric+' '+target,verificationLink(row));
+        const value=amount?formatValue(a.value)+'억 원':'전분기 대비 '+a.value+' · 변화 폭 미검증';
+        const formula=a.source==='DART 연결 분기보고서'?a.conversion+' = ':'';
+        add(right,'p',formula+value,'actualResult');
+        if(amount)add(right,'div',a.location,'muted');
         if(a.source==='DART 연결 분기보고서'){
           const original=add(right,'details','');
           add(original,'summary','연결 3개월 원문 셀 보기');
@@ -1764,13 +1768,12 @@ async function loadBrief(){
           link(links,'TC본더 공급 계획 · 표 1 7행',dartPosition(i.url,'TC본더 공급 확대'));
           continue;
         }
-        const url=i.url==='https://news.skhynix.co.kr/3q-2024-business-results/'?
-          i.url+'#:~:text='+encodeURIComponent(i.quote):i.url;
-        link(card,i.source+' · '+i.published,url);
-        const proof=add(card,'details','');
-        add(proof,'summary','근거 문장과 위치');
-        add(proof,'blockquote',i.quote);
-        add(proof,'div',i.locator,'muted');
+        if(i.url==='https://news.skhynix.co.kr/3q-2024-business-results/'&&i.quote){
+          link(card,i.source+' · '+i.published+' · 매출·영업이익 발표 문단',dartPosition(i.url,i.quote));
+        }else{
+          link(card,i.source+' · '+i.published,i.url);
+          add(card,'div',i.locator,'muted');
+        }
       }
     }
     add(box,'p','읽음 표시는 이 기기의 모든 조회일에 적용됩니다. 질문의 해결 여부, 일정 승인, 손익 추정에는 영향을 주지 않습니다.','muted');

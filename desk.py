@@ -676,7 +676,7 @@ LABELS = {'demand': '주문 증가 원인', 'commitment': '물량 확보 단계'
 
 TOPICS = {'주문': ('demand', '최종 수요와 재고 축적 구분', '늘어난 주문은 재고 보충, 최종 판매 증가, 선구매 중 어느 쪽에 가깝나요?', '일시적인 주문은 다음 분기에 반복되지 않을 수 있습니다.', ['재고 보충 이후에도 반복 발주가 이어지고 있나요?', '최종 판매와 실제 출하 추이가 같은 방향인가요?', '선구매로 다음 분기 예정 물량이 앞당겨졌나요?']), '수주': ('commitment', '수요 전망과 주문 확정 구분', '확보한 물량은 고객 수요 전망, 예약, 확정 주문 중 어느 단계인가요?', '확보 물량의 구속력에 따라 출하 가정을 다르게 검토합니다.', ['확정 발주로 전환되는 시점은 언제인가요?', '예약의 취소나 물량 조정이 가능한가요?', '확정 주문이라도 고객 요청에 따라 납기를 이연할 수 있나요?']), '출하': ('stage', '생산과 출하 시차 확인', '안내하신 일정은 생산 개시, 고객 인증, 첫 출하 중 어느 단계인가요?', '생산을 시작해도 당기에 출하되거나 매출로 인식된다고 볼 수 없습니다.', ['고객 인증 완료 전 생산분의 출하 일정은 언제인가요?', '고객 인증 후 상업 출하까지 얼마나 걸리나요?', '첫 출하분의 매출 인식 조건은 무엇인가요?']), '장비': ('delay', '장비 납기와 양산 일정 구분', '공개 가능한 범위에서 장비 반입과 양산 중 어느 단계에 영향이 있나요?', '납기 변화가 바로 양산 지연을 의미하지 않습니다.', ['반입 시점의 변화는 설치 일정 내에 흡수할 수 있나요?', '양산 일정 변화가 첫 출하에도 영향을 주나요?', '어떤 공개 일정으로 영향을 다시 확인할 수 있을까요?']), '매출': ('driver', '가격과 물량 분리', '공개 가능한 매출 변화의 주된 요인은 무엇인가요?', '같은 매출 변화도 서로 다른 제품 가정에서 발생할 수 있습니다.', ['동일 사양 기준으로도 단가가 달라졌나요?', '출하량 변화가 최종 판매 흐름과 일치하나요?', '제품별 단가를 고정해도 고가품 비중 효과가 남나요?'])}
 
-def history(q, day, facts, announcement):
+def history(q, day, facts, announcement, *, direct=None):
     items = []
     if q['ambiguous'] or q['unsupported'] or q.get('product_detail'):
         return items
@@ -696,11 +696,18 @@ def history(q, day, facts, announcement):
         for r in reports.visible(day):
             field = r['values'][q['metric']]
             items.append(dict(source=r['broker'], published=r['published'], kind=r['kind'], detail=f"{q['metric']} {field['raw']} {field['unit']} · 3Q24E · {field['page']}쪽", url=r['url'] + '#page=' + str(field['page'])))
+    amount = None
     if announcement:
         items.append(dict(source=announcement['issuer'], published=announcement['published'], kind=announcement['kind'], detail=announcement['excerpt'], url=announcement['url']))
-    for f in facts:
+        amount = items[-1]
+    for index, f in enumerate(facts):
         items.append(dict(source=f['issuer'], published=f['published'], kind=f['kind'], detail=f"{f['end']} · {f['row_name']} / {f['col_name']} / {f['raw']} {f['unit']}", url=f['url']))
-    return sorted(items, key=lambda it: it['published'], reverse=True)
+        if index == 0:
+            amount = items[-1]
+    items.sort(key=lambda it: it['published'], reverse=True)
+    if direct is not None and amount is not None:
+        direct.extend((i for i, item in enumerate(items) if item is amount))
+    return items
 
 def candidate(rule, title, question, reason, points, evidence=False, excluded=''):
     return dict(rule=rule, hypothesis=title, question=question, reason=reason, points=points, score=sum(points), evidence=evidence, excluded=excluded, choices={})
@@ -709,7 +716,7 @@ def rank(candidates):
     usable = [item for item in candidates if not item['excluded']]
     return sorted(usable, key=lambda it: (-it['score'], -int(it['evidence']), it['rule']))[0]
 
-def select(q, answers, primary, items, confirmed):
+def select(q, answers, primary, items, confirmed, *, direct=()):
     topic = q['metric']
     candidates = []
     controls = {}
@@ -775,6 +782,8 @@ def select(q, answers, primary, items, confirmed):
         c['basis'] = basis
     selected = rank(candidates).copy()
     selected['controls'] = controls
+    positions = list(direct) if confirmed else []
+    selected['grounding'] = dict(category='amount' if positions else 'related' if items else 'none', direct=positions, related=[i for i in range(len(items)) if i not in positions])
     selected['audit'] = [{k: c[k] for k in ('rule', 'hypothesis', 'score', 'points', 'evidence', 'basis', 'excluded')} for c in candidates]
     return selected
 
@@ -1014,7 +1023,7 @@ def payment_answer(req, q, request):
         cell = ref['cell']
         items.append(dict(source=result['issuer'], published=ref['published'], kind='DART 연결 · 유형자산 취득', detail=f"{ref['q']} 누적 유출 · 표 {cell['table']} 행 {cell['row']} 열 {cell['col']}", url=ref['link']))
     primary = cash_question(result)
-    chosen = interview.select(q, req.answers, primary, items, verified)
+    chosen = interview.select(q, req.answers, primary, items, verified, direct=range(len(items)))
     return dict(intent=q, facts=[], announcement=None, suggestion=chosen, history=items, quarter_evidence=None, quarter_error=error, inventory_comparison=None, payment_evidence=result)
 
 def preliminary_answer(req, q):
@@ -1053,7 +1062,7 @@ def preliminary_answer(req, q):
     if ref:
         cell = ref['cell']
         items.append(dict(source=ref['issuer'], published=ref['published'], kind='DART 연결 잠정 실적', detail=f"{ref['q']} {cell['label']} · 표 {cell['table']} 행 {cell['row']} 열 {cell['col']}", url=cell['link']))
-    return dict(intent=q, facts=[], announcement=None, history=items, quarter_evidence=None, quarter_error=error, inventory_comparison=None, preliminary_evidence=dict(state=state, source=ref), suggestion=interview.select(q, req.answers, primary, items, bool(ref)))
+    return dict(intent=q, facts=[], announcement=None, history=items, quarter_evidence=None, quarter_error=error, inventory_comparison=None, preliminary_evidence=dict(state=state, source=ref), suggestion=interview.select(q, req.answers, primary, items, bool(ref), direct=range(len(items))))
 
 def query(req):
     q = interpret(req.text, req.day, req.scope)
@@ -1107,12 +1116,14 @@ def query(req):
         suggestion['reason'] = error + ' · 자료 검증에 실패해 금액을 표시하지 않습니다.'
     if announcement and (not facts):
         suggestion['reason'] = '현재 회사 실적 발표의 억 원 단위 수치만 확인됩니다. 세부 효과는 추가 확인이 필요합니다.'
-    items = [] if error else interview.history(q, req.day, facts, announcement)
+    direct = []
+    items = [] if error else interview.history(q, req.day, facts, announcement, direct=direct)
     if extra:
+        direct.extend(range(len(items), len(items) + len(extra['sources'])))
         items.extend(quarter_history(extra))
     if comparison:
         items.extend(quarter_history(comparison))
-    chosen = interview.select(q, req.answers, suggestion, items, confirmed)
+    chosen = interview.select(q, req.answers, suggestion, items, confirmed, direct=direct)
     return dict(intent=q, facts=facts, announcement=announcement, suggestion=chosen, history=items, quarter_evidence=extra, quarter_error=error, inventory_comparison=comparison)
 
 def calculate(ds, actuals, req):

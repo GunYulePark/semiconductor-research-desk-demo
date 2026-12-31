@@ -331,6 +331,49 @@ function showPreliminary(result,q,history,reason){
   add(box,'small','원문 확보 '+collectionStamp(r.ready));
 }
 
+function questionSources(panel,g,history,expected){
+  if(!g||!history.length)return;
+  const lines=[...$('timeline').querySelectorAll('.entry')];
+  const all=[...g.direct,...g.related];
+  if(lines.length!==history.length||new Set(all).size!==history.length||all.length!==history.length||
+     all.some(i=>!Number.isInteger(i)||!history[i]||history[i].published>$('day').value)||
+     expected.length!==g.direct.length||g.direct.some((i,j)=>lines[i].querySelector('a')?.getAttribute('href')!==expected[j])){
+    add(panel,'p','질문 근거 위치 재확인 필요','muted');return;
+  }
+  function anchors(parent,indices){
+    for(const i of indices){
+      const line=lines[i], item=history[i];
+      for(const a of line.querySelectorAll('a')){
+        const href=a.getAttribute('href');
+        if(!href.includes('#:~:text=')&&!href.includes('inputs.html#'))continue;
+        const label=line.dataset.reference||a.textContent.replace(/ ↗$/,'');
+        const ref=link(parent,label,href);
+        ref.title=item.published+' · '+item.source+' · '+item.kind;
+      }
+    }
+  }
+  if(g.direct.length){
+    const main=add(panel,'div','','questionAmounts');
+    add(main,'strong','금액 근거');
+    anchors(main,g.direct);
+  }
+  if(g.related.length){
+    const extra=document.createElement('div');
+    extra.className='questionContext';
+    extra.id='questionContext';
+    extra.hidden=true;
+    anchors(extra,g.related);
+    if(!extra.children.length)return;
+    const toggle=button(panel,'참고 자료 '+extra.children.length+'개 · 직접 근거와 구분',()=>{
+      extra.hidden=!extra.hidden;
+      toggle.setAttribute('aria-expanded',String(!extra.hidden));
+    });
+    toggle.className='contextToggle';
+    toggle.setAttribute('aria-expanded','false');
+    toggle.setAttribute('aria-controls',extra.id);
+    panel.append(extra);
+  }
+}
 function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
   if(payment?.state==='verified'&&!paymentMatches(payment,history,$('day').value)){rejectCell();return;}
   for(const fact of facts){
@@ -401,7 +444,7 @@ function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,fact
         ['DRAM','NAND'].includes(item.product)&&item.target&&item.detail.endsWith('“'+item.target+'”');
       const broker=item.kind==='증권사 추정'&&({'DS투자증권':'ds','교보증권':'kyobo'})[item.source];
       const label=q.metric==='출하'?q.product+' 출하':q.metric;
-      const fact=facts.find(f=>f.url===item.url&&item.detail.endsWith(' / '+f.raw+' '+f.unit));
+      const fact=facts.find(f=>f.url===item.url&&item.detail===f.end+' · '+f.row_name+' / '+f.col_name+' / '+f.raw+' '+f.unit);
       const original=refs.find(({ref,role})=>item.kind==='DART 연결 · '+role&&
         item.url===ref.section.url&&item.published===ref.published);
       if(original)a.href=original.url;
@@ -410,6 +453,10 @@ function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,fact
       else if(announcement&&item.url===announcement.url)a.href=$('announcement').querySelector('a').href;
       else if(call)a.href=item.url+'#:~:text='+encodeURIComponent(item.target);
       else a.href=item.url;
+      if(original)line.dataset.reference=original.role+' · '+original.ref.q+' '+original.ref.cell.span;
+      else if(fact)line.dataset.reference='DART · '+fact.end+' '+fact.period;
+      else if(payment?.state==='verified')line.dataset.reference=payment.sources.find(r=>r.link===item.url)?.q+' 누적 유출';
+      else if(broker)line.dataset.reference=item.source+' · '+label+' 추정';
       a.target='_blank';a.rel='noreferrer';
       add(line,'div',call?'2024년 3분기 '+item.product+' 출하 계획 · 보도 원문 첫 문단':item.detail,'muted');
     }
@@ -420,6 +467,11 @@ function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,fact
   add(card,'small','추천 질문　/　'+s.rule);add(card,'div',s.question);
   add(panel,'h3','추천 이유');add(panel,'div',s.reason);
   add(panel,'p',s.basis,'questionBasis');
+  const operands=payment?.state==='verified'?payment.sources.map(r=>r.link):
+    pre?.source?[pre.source.cell.link]:facts.length?[factHref(facts[0])]:
+    announcement?[$('announcement').querySelector('a').href]:
+    quarter?quarter.sources.map(r=>quarterCellUrl(r.q,r.section,r.cell)):[];
+  questionSources(panel,s.grounding,history,operands);
   const audit=add(panel,'details','');
   add(audit,'summary','질문 우선순위 '+s.score+'/6 · 선정 내역');
   add(audit,'p','영향도 + 가설 구분력 + 답변 가능성. 각 0~2점의 규칙 평가이며 확률이 아닙니다. 동점은 공개 근거를 우선합니다.','muted');

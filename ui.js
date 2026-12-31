@@ -2548,7 +2548,7 @@ let marketTicket=0;
 $('market').onclick=()=>navigate('market');
 $('day').addEventListener('input',()=>{if(!marketView.hidden)loadMarket();});
 function marketRate(v){return v.toFixed(3);}
-function priceProof(issuer,stock,index,r,h){
+function priceProof(issuer,stock,index,r,h,context){
   const dialog=$('sourceDialog'),box=$('detailBody');
   box.replaceChildren();
   $('detailHeading').textContent=issuer+' · '+h+'거래일 종가 대조';
@@ -2567,6 +2567,7 @@ function priceProof(issuer,stock,index,r,h){
     add(box,'aside','일봉 판본·관측일·산식 재검수 필요');
     dialog.showModal();return;
   }
+  if(context)add(box,'strong',context);
   add(box,'p','종가를 누르면 네이버에서 해당 날짜의 일봉 한 건만 열립니다. data의 다섯 번째 값이 종가입니다. 항목과 행은 수집 당시 기준으로 1부터 세며 현재 제공 값은 다를 수 있습니다.','muted');
   for(const [i,[name,code,meta]] of items.entries()){
     const card=add(box,'section','');
@@ -2590,19 +2591,19 @@ function priceProof(issuer,stock,index,r,h){
   add(box,'p','종목 수익률에서 KOSPI 수익률을 반올림 전에 차감했습니다. 배당은 제외하며 조정 계수와 당시 제공 판본은 미확인입니다.','muted');
   dialog.showModal();
 }
-function priceAction(cell,label,issuer,stock,index,r,h){
+function priceAction(cell,label,issuer,stock,index,r,h,context=''){
   cell.replaceChildren();
-  const open=button(cell,label,()=>priceProof(issuer,stock,index,r,h));
+  const open=button(cell,label,()=>priceProof(issuer,stock,index,r,h,context));
   open.className='priceAction';
-  open.setAttribute('aria-label',issuer+' '+h+'거래일 '+label+' 종가와 수익률 산식');
+  open.setAttribute('aria-label',(context?context+' ':'')+issuer+' '+h+'거래일 '+label+' 종가와 수익률 산식');
 }
-function marketTable(box,entries,issuer,stock,index){
+function marketTable(box,entries,issuer,stock,index,context='공시 직전 종가 기준'){
   const body=predTable(box,['거래일','시작 종가일','종료 종가일',issuer+' (원)','KOSPI (pt)','종목 %','시장 %','초과 %p']);
   for(const [h,r] of Object.entries(entries)){
     if(!r){predRow(body,[h,'관측 기간 미도래']);continue;}
     const row=predRow(body,[h,r.start,r.finish,...[0,1].map(i=>r.opening[i]+' → '+r.closing[i]),marketRate(r.stock),marketRate(r.index),marketRate(r.excess)]);
     for(const cell of Array.from(row.cells).slice(3)){
-      priceAction(cell,cell.textContent,issuer,stock,index,r,h);
+      priceAction(cell,cell.textContent,issuer,stock,index,r,h,context);
     }
   }
 }
@@ -2632,7 +2633,7 @@ function marketEvent(box,r,data){
   add(card,'p','공개 직전 정규장 종가부터 측정합니다. 장중 공시는 당일 공개 전 움직임도 포함합니다.','muted');
   const next=add(card,'details','');
   add(next,'summary','예측 검증에 쓰인 별도 수익률 · 첫 반응 거래일 종가 이후');
-  marketTable(next,r.forward,'SK하이닉스',data.stock,data.market);
+  marketTable(next,r.forward,'SK하이닉스',data.stock,data.market,r.q+' · 첫 반응 거래일 종가 기준');
 }
 async function loadMarket(){
   const box=marketView,day=$('day').value,ticket=++marketTicket;
@@ -2669,7 +2670,16 @@ async function loadMarket(){
       const det=add(study,'details','');
       add(det,'summary',h+'거래일 · 순차 검증 기록');
       const detail=predTable(det,['공시','예측 기준','마지막 학습 결과','학습 수','제외','포함','실제','결과일']);
-      for(const f of folds)predRow(detail,[f.q,f.origin,f.last,f.n,marketRate(f.base),marketRate(f.extra),marketRate(f.actual),f.finish]);
+      det.className='marketFolds';
+      for(const f of folds){
+        const obs=rows.find(o=>o.q===f.q),period=obs?.forward[h];
+        const row=predRow(detail,[f.q,f.origin,f.last,f.n,marketRate(f.base),marketRate(f.extra),'재검수 필요',f.finish]);
+        if(period&&period.start===obs.first&&period.start===f.origin&&period.finish===f.finish&&
+           period.finish<=day&&period.excess===f.actual){
+          priceAction(row.cells[6],marketRate(f.actual),'SK하이닉스',data.stock,data.market,period,h,
+            f.q+' · 첫 반응 거래일 종가 기준');
+        }
+      }
     }
     add(study,'p','첫 반응 거래일 이전에 결과가 나온 과거 공시 최소 6건으로 기간별 재학습합니다. 과거 평균과 재고 증감액을 추가한 선형회귀를 동일 표본에서 비교합니다. 재고 원문은 지표 예측력의 분기별 입력에서 확인할 수 있습니다.');
     const src=add(study,'details','');

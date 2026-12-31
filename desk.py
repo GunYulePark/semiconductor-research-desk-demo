@@ -1336,16 +1336,21 @@ def preliminary_result(day, basis, releases, regular):
 
 def filing_search(day, text, issuer, issuers):
     compact = re.sub('\\s+', '', text.lower())
-    if not re.search('잠정|정기보고서|분기보고서|반기보고서|사업보고서', compact):
-        return None
     if not re.search('202[1-6]|2[1-6]년|2[1-6]q[1-4]|[1-4]q2[1-6]', compact):
         return None
+    qualifiers = re.findall('잠정(?:치|실적)?|정기보고서|분기보고서|반기보고서|사업보고서', compact)
+    infer = not qualifiers
+    if infer:
+        if issuer and issuer != 'SK하이닉스' or not re.search('(?<!\\d)(?:20)?2[1-6]년?(?:q[1-4]|[1-4]분기|[1-4]q)|[1-4]q(?:20)?2[1-6](?!\\d)', compact):
+            return None
+        if re.search('발표|확정|예상|전망|계획|추정|비교|차이|말고|제외|아닌|별도', compact):
+            return None
+        qualifiers = ['정기보고서']
 
     def result(status, items=None):
         return dict(mode='filing_cell', status=status, items=items or [], issuers=issuers)
     if issuer and issuer != 'SK하이닉스':
         return result('issuer_mismatch')
-    qualifiers = re.findall('잠정(?:치|실적)?|정기보고서|분기보고서|반기보고서|사업보고서', compact)
     if len(qualifiers) != 1 or re.search('말고|제외|아닌|비교|확정|차이|전망|추정', compact):
         return result('clarify')
     provisional = qualifiers[0].startswith('잠정')
@@ -1361,11 +1366,13 @@ def filing_search(day, text, issuer, issuers):
     cash = cash_request(cleaned, '연결')
     if cash:
         if provisional or cash['state'] != 'request':
-            return result('unsupported')
+            return None if infer else result('unsupported')
         args = (cash['q'], '유형자산 취득 지급액', cash['period'])
     else:
         intent = interpret(cleaned, day, '연결')
         args = quarter_request(intent, cleaned, day, allow_indexed=True)
+    if not args and infer:
+        return None
     if not args or not re.fullmatch('202[1-5]Q[1-4]|2026Q[1-3]', args[0]):
         return result('unsupported')
     q, metric, span = args

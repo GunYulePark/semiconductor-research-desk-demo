@@ -2736,7 +2736,7 @@ async function loadSectors(){
       clarify:'한 분기와 지표 하나를 지정하고 잠정 공시와 정기보고서를 구분하세요.',
       unsupported:'검수 범위 밖입니다. 보고서 종류와 분기, 지표 하나를 입력하세요.',
       document_mismatch:'2분기는 반기보고서, 4분기는 사업보고서, 1·3분기는 분기보고서를 선택하세요.',
-      not_visible:'기준일까지 공개된 해당 공시 셀이 없습니다.'
+      not_visible:'기준일까지 공개된 해당 공시 셀이 없습니다. 회사 발표는 ‘실적 발표문’으로 따로 검색하세요.'
     };
     if(result.status!=='verified'){
       if(result.items.length||!Object.hasOwn(reasons,result.status))throw Error();
@@ -2830,7 +2830,7 @@ async function loadSectors(){
     }
   }
   $('openLookup').onclick=()=>{
-    $('lookupDay').textContent=$('day').value+' KST 기준 · SK하이닉스 공시는 분기·보고서·지표로 검색하세요. 검색 결과는 자동 반영하지 않습니다. 발행처·대상·기간을 확인하세요.';
+    $('lookupDay').textContent=$('day').value+' KST 기준 · 연도·분기와 지표 하나만 입력하면 SK하이닉스 연결 정기보고서를 먼저 찾습니다. 잠정치는 ‘잠정’을 붙이세요. 검색 결과는 자동 반영하지 않습니다.';
     input.value=$('memo').value.slice(0,500);
     issuer.replaceChildren(new Option('전체 발행처',''));
     showExamples();

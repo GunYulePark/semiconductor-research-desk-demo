@@ -747,6 +747,50 @@ function interimPanel(host){
     }
   }).catch(()=>{out.textContent='분기 자료를 검증하지 못했습니다. 기준일을 다시 선택해 주세요.';});
 }
+async function preliminaryNotice(parent,day,projection){
+  const quarters=projection.filter(s=>/^2026Q[123]$/.test(s.q)&&s.timing.state==='ended').map(s=>s.q);
+  if(!quarters.length)return;
+  const host=add(parent,'section','잠정 공시 확인 중…','preliminaryNotice');
+  function amountLink(td,ref,key){
+    const cell=ref.cells[key],url=new URL(cell.link);
+    if(url.origin!=='https://dart.fss.or.kr'||url.pathname!=='/report/viewer.do'||
+       url.searchParams.get('rcpNo')!==ref.receipt||!Number.isSafeInteger(cell.value)||
+       cell.raw!==cell.value.toLocaleString('en-US')||url.hash!=='#:~:text='+encodeURIComponent(cell.raw))throw Error();
+    td.replaceChildren();
+    link(td,cell.raw,cell.link);
+  }
+  try{
+    const data=await fetchData('/preliminary?day='+day+'&basis=published');
+    if(!host.isConnected)return;
+    if(data.day!==day||data.basis!=='published'||data.unit!=='백만원'||data.scope!=='연결'||
+       data.issuer!=='SK하이닉스'||new Set(data.rows.map(r=>r.q)).size!==data.rows.length)throw Error();
+    host.replaceChildren();
+    for(const q of quarters){
+      const r=data.rows.find(item=>item.q===q);
+      if(!r){
+        add(host,'aside',q+' · 분기 종료 후 모의입니다. 기준일 현재 검수한 잠정 공시가 없습니다.');
+        continue;
+      }
+      const f=r.filed;
+      if(r.published>day||(f&&(f.published>day||f.published<=r.published)))throw Error();
+      add(host,'aside',q+' · '+r.published+' 잠정실적 공개 후 모의입니다. 예측력 평가에서 제외하세요.');
+      const box=add(host,'details','');
+      add(box,'summary',q+' 잠정실적과 정기보고서 대조 · 연결 백만원');
+      add(box,'p','한국 시각 기준일 말 공개 자료로 재구성했습니다. 모의 가정에는 반영하지 않습니다. 금액을 누르면 해당 공시 셀이 열립니다.','muted');
+      const table=predTable(box,['항목','잠정 '+r.published,f?'정기 '+f.published:'정기 미확인','정기 − 잠정']);
+      for(const [k,label] of [['sales','매출'],['profit','영업이익']]){
+        if(f&&f.difference[k]!==f.cells[k].value-r.cells[k].value)throw Error();
+        const tr=predRow(table,[label,'—','—',f?f.difference[k].toLocaleString('ko-KR'):'—']);
+        amountLink(tr.cells[1],r,k);
+        if(f)amountLink(tr.cells[2],f,k);
+      }
+      add(box,'small','실제 수집 (KST) · 잠정 '+r.ready.slice(0,19).replace('T',' ')+(f?' · 정기 '+f.collected.slice(0,19).replace('T',' '):''));
+    }
+  }catch{
+    host.textContent='잠정 공시 확인 실패 · 이 모의를 예측력 평가에 사용하지 마세요.';
+  }
+}
+
 function releaseWarning(parent,step,day){
   const e=step.timing?.evidence;
   if(step.timing?.state!=='announced')return;
@@ -810,10 +854,11 @@ function rollingPanel(host){
       if(id!==ticket||!panel.isConnected)return;
       if(!res.ok){add(result,'aside',typeof data.detail==='string'?data.detail:'입력 범위 또는 자릿수를 확인하세요.');return;}
       if(!data.available){add(result,'p','이 기준일에는 공개된 정기보고서가 없습니다.');return;}
+      preliminaryNotice(result,day,data.projection);
       for(const s of data.projection){
         const t=s.timing;
         releaseWarning(result,s,day);
-        if(t.state==='ended'){
+        if(t.state==='ended'&&!/^2026Q[123]$/.test(s.q)){
           add(result,'aside',s.q+' · 분기 종료 후 모의입니다. 정기보고서 외 실적 발표 여부는 미확인입니다.');
         }
       }
@@ -972,7 +1017,7 @@ function interimChoice(box,steps,id){
     include.id=id;
     include.style.width='auto';
     choice.append('2026년 1~3분기 공시도 결과에 포함');
-    add(box,'p','모의 기준은 기존 20분기 표본을 유지합니다. 추가 공시 중 모의 기준일에 이미 공개된 분기는 비교에서 제외합니다. 잠정 발표 시점은 미확인입니다.','muted');
+    add(box,'p','모의 기준은 기존 20분기 표본을 유지합니다. 추가 공시 중 모의 기준일에 이미 공개된 분기는 비교에서 제외합니다. 잠정 공시 여부는 위 모의 기준일 안내를 확인하세요.','muted');
   }
   return include;
 }

@@ -53,6 +53,9 @@ def Scenario(day,**values):
 def run_browser(path,payload):
     params=json.loads(payload)
     day=date.fromisoformat(params.pop("day"))
+    if path=="/preliminary":
+        basis=params.get("basis","collected")
+        return preliminary_result(day,basis,data["preliminary"],interim_result(day,basis,data["interim"]))
     if path=="/interim":
         return interim_result(day, params.get("basis","collected"), data["interim"])
     if path=="/evidence/search":
@@ -1193,6 +1196,11 @@ def collected_at(value):
         raise ValueError('원문 확보 시간대 누락')
     return instant.astimezone(KST)
 
+def target(q, section, cell):
+    raw = quote(cell['raw'], safe='')
+    prefix = raw + '-,' if q.endswith('Q1') and cell['col'] == 3 and (cell['span'] == '누적') else ''
+    return section['url'] + '#:~:text=' + prefix + raw
+
 def interim_result(day, basis, rows):
     """Filter the reviewed snapshot at KST day end, including prior-payment dependencies."""
     if type(day) is not date or basis not in ('published', 'collected'):
@@ -1241,6 +1249,45 @@ def ir_result(snapshot, day, quarter, metric, period):
     if result:
         result.update(basis='published', collected=rows[0]['collected'])
     return result
+
+def preliminary_result(day, basis, releases, regular):
+    if type(day) is not date or basis not in ('published', 'collected') or regular['basis'] != basis or (regular['day'] != day.isoformat()) or (regular['issuer'] != 'SK하이닉스') or (regular['scope'] != '연결') or (regular['unit'] != '백만원'):
+        raise ValueError('잠정·정기 공시 비교 범위 불일치')
+    reports = {row['q']: row for row in regular['rows']}
+    if len(reports) != len(regular['rows']):
+        raise ValueError('정기보고서 판본 중복')
+    rows = []
+    for i, item in enumerate(releases, 1):
+        q = item['q']
+        published = date.fromisoformat(item['published'])
+        if published > day:
+            continue
+        stamps = [collected_at(item[k]) for k in ('main_collected', 'collected')]
+        ready = max(stamps)
+        if basis == 'collected' and ready.date() > day:
+            continue
+        if i > 3 or q != f'2026Q{i}' or item['end'] != ('2026-03-31', '2026-06-30', '2026-09-30')[i - 1] or (item['start'] != ('2026-01-01', '2026-04-01', '2026-07-01')[i - 1]) or (item['end'] >= item['published']) or (min(stamps).date() < published) or any((item[k] != regular[k] for k in ('scope', 'unit', 'issuer'))) or (not item['receipt'].startswith(published.strftime('%Y%m%d'))) or (not item['url'].startswith('https://dart.fss.or.kr/report/viewer.do?rcpNo=' + item['receipt'] + '&')):
+            raise ValueError('잠정 공시 분기·공개일·접수번호 확인 필요')
+        report = reports.get(q)
+        filed = None
+        if report:
+            if not published < date.fromisoformat(report['published']) <= day or (basis == 'collected' and collected_at(report['collected']).date() > day):
+                raise ValueError('정기보고서 조회 시점 오류')
+            filed = {k: report[k] for k in ('receipt', 'published', 'collected')}
+            filed.update(cells={}, difference={})
+        for key in ('sales', 'profit'):
+            cell = item['cells'][key]
+            if cell['raw'] != f"{cell['value']:,}" or cell['link'] != item['url'] + '#:~:text=' + quote(cell['raw']):
+                raise ValueError('잠정 실적 원문 불일치')
+            if report:
+                actual = report['cells'][key]
+                section = report['sections'][actual['section']]
+                if actual['span'] != '3개월' or item['end'].replace('-', '.') not in actual['period'] or actual['raw'] != f"{actual['value']:,}" or (actual['link'] != target(q, section, actual)) or (not section['url'].startswith('https://dart.fss.or.kr/report/viewer.do?rcpNo=' + report['receipt'] + '&')):
+                    raise ValueError('정기보고서 당기 실적 원문 불일치')
+                filed['cells'][key] = dict(actual, sha256=section['sha256'])
+                filed['difference'][key] = actual['value'] - cell['value']
+        rows.append(dict(item, ready=ready.isoformat(), filed=filed))
+    return dict(day=day.isoformat(), basis=basis, timezone='Asia/Seoul', precision='day', issuer='SK하이닉스', scope='연결', unit='백만원', rows=rows)
 
 interim_view=NS(view=lambda day,basis:interim_result(day,basis,data['interim']),ir_result=ir_result)
 

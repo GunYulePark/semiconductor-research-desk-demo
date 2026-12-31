@@ -52,8 +52,8 @@ async function boot(retry=false){
   notice.textContent=readyText+' · 계산 엔진 준비 중…';
   if(!runtime)runtime=loadRuntime().catch(error=>{runtime=null;throw error;});
   const [py,code,raw]=await Promise.all([
-    runtime,verifiedText('desk.py','fb1305f60d78b77366568f5b62a29687699a8a07b7a80b2a6ebc5bccad1bf0de',retry),
-    verifiedText('evidence.json','0d7373461cf38838f9e64d5924da38cb9fb52921a9da98396b55e2f452588cdd',retry)
+    runtime,verifiedText('desk.py','4dbcc1b466ed6aa71b3b1bd7b687bdbc265cce7a1ce12a291a88826010039074',retry),
+    verifiedText('evidence.json','e6baf918d6baaf0b2d9174011e5d1488f817750c67176e9ae457f7e0d0f5745f',retry)
   ]);
   py.globals.set('raw',raw);
   py.runPython(code+'\ndata=json.loads(raw)');
@@ -88,7 +88,7 @@ async function deskFetch(url,opts={}){
     const cached=await Promise.race([initial,engine.then(call=>call?null:initial)]);
     if(cached)return Response.json(cached);
   }
-  if(['/interim','/evidence/search','/query','/reports/bridge','/reports/review','/scenario','/quarters/cash','/quarters/cash-review','/quarters/scenario','/quarters/compare','/quarters/investment','/prediction','/investment/preview'].includes(path)){
+  if(['/preliminary','/interim','/evidence/search','/query','/reports/bridge','/reports/review','/scenario','/quarters/cash','/quarters/cash-review','/quarters/scenario','/quarters/compare','/quarters/investment','/prediction','/investment/preview'].includes(path)){
     const call=await engine;
     if(!call)throw Error('Python unavailable');
     const result=JSON.parse(call(path,JSON.stringify(args)));

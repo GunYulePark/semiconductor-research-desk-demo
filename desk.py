@@ -58,6 +58,13 @@ def run_browser(path,payload):
     if path=="/query":
         answers=NS(**{**defaults,**params.get("answers",{})})
         return query(NS(day=day,scope=params.get("scope","연결"),text=params["text"],answers=answers))
+    if path=="/quarters/cash":
+        q=params.get("anchor_q")
+        if set(params)!={"anchor_q"} or not isinstance(q,str) or not re.fullmatch(r"[0-9]{4}Q[1-4]",q):
+            raise ValueError("기준 분기를 확인하세요.")
+        rows=visible(data["quarters"],day)
+        payments=derive_payments(rows,visible(data["purchases"],day))
+        return cash_anchor(rows,payments,day,q)
     if path in ("/quarters/scenario","/quarters/compare","/quarters/investment"):
         if path=="/quarters/investment":
             stamp=params.pop("review_day",None)
@@ -772,6 +779,31 @@ def calculate(ds, actuals, req):
     gaps = {label: base['values'][label] - value(label) for label in ('매출', '영업이익')}
     return dict(base=base, changed=changed, delta=delta, gaps=gaps, inputs=req, bridge=bridge, bridge_formula='single-factor-plus-cross-v1', ds=ds, previous=actuals, formula='qoq-index-v1', unit='십억원')
 
+LABEL = '유형자산의 취득'
+
+def derive_payments(base, visible):
+    from datetime import datetime, timezone
+    output = []
+    for ref, row in zip(base, visible, strict=True):
+        q, cell = (row['q'], row['cell'])
+        if any((row[k] != ref[k] for k in ('q', 'receipt', 'published'))) or cell['period'] != ref['cells']['sales_ytd']['period'] or cell['unit'] != '백만원' or (cell['label'] != LABEL) or (type(cell['value']) is not int) or (cell['value'] >= 0) or (cell['raw'] != f"({-cell['value']:,})"):
+            raise ValueError('지급 근거와 기준 공시 불일치')
+        sources = [row]
+        flow = cell['value']
+        if not q.endswith('1'):
+            prior = visible[len(output) - 1] if output else None
+            if not prior or prior['q'] != q[:-1] + str(int(q[-1]) - 1) or prior['published'] >= row['published']:
+                raise ValueError('직전 누적 공시 불일치')
+            sources.append(prior)
+            flow -= prior['cell']['value']
+        if flow > 0:
+            raise ValueError('누적 지급 감소 검토 필요')
+        times = [datetime.fromisoformat(s['source']['collected']) for s in sources]
+        if any((t.tzinfo is None for t in times)):
+            raise ValueError('원문 수집 시각대 확인 필요')
+        output.append(dict(q=q, issuer='SK하이닉스', scope='연결', unit='백만원', metric=LABEL, period='3개월', cash_flow=flow, paid=-flow, published=row['published'], basis='filing_date_reconstruction', last_source_collected=max(times).astimezone(timezone.utc).isoformat(), method='reported' if len(sources) == 1 else 'ytd_less_prior_ytd', sources=sources))
+    return output
+
 def release_notice(q, day):
     quarter_end = f'{q[:4]}-' + ('03-31', '06-30', '09-30', '12-31')[int(q[-1]) - 1]
     state = 'ended' if day.isoformat() >= quarter_end else 'open'
@@ -798,6 +830,31 @@ def statement_source(rows, row, cutoff):
             raise ValueError('분기 누적 차감 대조 근거가 없습니다.')
         checks[key] = result['gap_check']
     return dict(row, gap_checks=checks) if checks else row
+
+def cash_anchor(rows, payments, day, anchor_q):
+    """Historical context only. Keep both the v1 simulation and its saved digest unchanged."""
+    visible = [r for r in rows if r['published'] <= day.isoformat()]
+    if not visible or visible[-1]['q'] != anchor_q:
+        return dict(available=False)
+    anchor = visible[-1]
+    matches = [r for r in payments if r['q'] == anchor_q and r['published'] <= day.isoformat()]
+    if not matches:
+        return dict(available=False)
+    if len(matches) != 1:
+        raise ValueError('지급액 판본 중복')
+    actual = matches[0]
+    n = 1 if anchor_q.endswith('1') else 2
+    if actual['published'] != anchor['published'] or actual['scope'] != anchor['scope'] or actual['unit'] != anchor['unit'] or (actual['period'] != '3개월') or (len(actual['sources']) != n) or (len(visible) < n):
+        raise ValueError('지급액 기준 불일치')
+    flow = 0
+    for i, ref in enumerate(actual['sources']):
+        statement = visible[-1 - i]
+        if any((ref[k] != statement[k] for k in ('q', 'receipt', 'published'))) or ref['cell']['period'] != statement['cells']['sales_ytd']['period']:
+            raise ValueError('지급액 원문 불일치')
+        flow += ref['cell']['value'] * (-1 if i else 1)
+    if flow > 0 or actual['cash_flow'] != flow or actual['paid'] != -flow:
+        raise ValueError('지급액 산식 불일치')
+    return dict(available=True, day=day, anchor_q=anchor_q, actual=actual, mode='historical_cash_only', applied_to_projection=False)
 
 def project(rows, day, steps):
     if not 1 <= len(steps) <= 4:

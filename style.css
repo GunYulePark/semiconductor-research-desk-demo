@@ -314,3 +314,10 @@ nav button.active{background:#125f5b;color:white;border-color:#125f5b}
 .guidedHelp{border-top:1px solid #dfe5ed;color:#475f73}
 
 .questionBasis{border-left:3px solid #307a74;background:#edf7f5;color:#194f4a;padding:6px 10px;font-size:13px}
+
+.cashAnchor{margin:16px 0;padding:16px;background:#f1f7f7;border-left:4px solid #09665d;line-height:1.55;overflow-wrap:anywhere}
+.cashAnchor strong{color:#07594f}
+.cashAnchor p{margin:6px 0;font-size:14px}
+.cashLine{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 16px;padding:6px 0}
+.cashLine a{font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.cashLine small{color:#465961}

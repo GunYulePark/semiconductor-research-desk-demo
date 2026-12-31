@@ -458,7 +458,7 @@ function rollingPanel(host){
   button(panel,'모의 가정 초기화',setupModel);
   const result=add(panel,'div','');
   result.id='rollingResult';
-  const draft={};
+  const draft={},cashCache={};
   let ticket=0;
   async function calculatePath(){
     const id=++ticket,day=$('day').value;
@@ -507,12 +507,40 @@ function rollingPanel(host){
       add(effects,'p','기준 매출총이익에 가격·물량의 누적 변동률과 두 변동률의 곱을 각각 적용합니다. 원가율 효과는 변경 매출 × 누적 원가율 변화의 음수입니다. 반올림 전 합계를 검증합니다.');
       add(result,'p','매출 = 기준 매출 × 가격 배수 × 물량 배수. 영업이익 = 매출 − 매출원가 − 판관비. CAPEX는 포함하지 않습니다.','muted');
       rollingSources(result,data.anchor_sources);
+      rollingCash(result,day,data.anchor_q,cashCache);
       rollingInvestment(result,day,steps,data.projection[0].q,draft);
       rollingReview(result,day,steps);
     }catch{if(id===ticket)add(result,'aside','계산 실패 · 엔진과 자료를 확인하세요.');}
   }
   horizon.onchange=calculatePath;
   calculatePath();
+}
+async function rollingCash(parent,day,anchor_q,cache){
+  const box=add(parent,'section','실제 지급액 확인 중…','cashAnchor');
+  box.setAttribute('aria-label','기준 분기 유형자산 취득 지급액');
+  const key=day+'-'+anchor_q;
+  try{
+    const data=await (cache[key]??=fetchData('/quarters/cash',{day,anchor_q}));
+    if(!box.isConnected)return;
+    if(!data.available||data.anchor_q!==anchor_q||data.day!==day||data.actual.q!==anchor_q){
+      box.textContent='기준 분기 지급액을 확인할 수 없습니다.';
+      return;
+    }
+    const r=data.actual;
+    box.replaceChildren();
+    add(box,'strong',anchor_q+' 유형자산 취득 · 실제 지급액 '+r.paid.toLocaleString('ko-KR')+'백만원');
+    add(box,'p',r.sources.length===1?'1분기 연결 현금흐름표의 지급액입니다.':'당기 누적에서 직전 분기 누적을 뺀 지급액입니다. 괄호는 현금 유출입니다.');
+    for(const [i,ref] of r.sources.entries()){
+      const c=ref.cell,line=add(box,'div','','cashLine');
+      link(line,(i?'차감 · ':'')+ref.q+' 누적 '+c.raw+' 원문',ref.link);
+      add(line,'small',ref.published+' 공시 · 표 '+c.table+' / '+c.row+'행 '+c.col+'열');
+    }
+    add(box,'small','금액으로 이동하지 않으면 열린 DART 절에서 괄호 안 숫자를 검색하세요.','muted');
+    add(box,'p','공시일 기준으로 재구성한 연결 실적입니다. 모의 손익과 신규 투자 지급 일정에는 반영하지 않습니다.','muted');
+  }catch{
+    delete cache[key];
+    box.textContent='지급액 원문을 확인하지 못했습니다. 손익 모의 계산은 유지됩니다.';
+  }
 }
 function rollingSources(parent,sources,caption="기준 공시 및 원문 셀"){
   const box=add(parent,'details','');

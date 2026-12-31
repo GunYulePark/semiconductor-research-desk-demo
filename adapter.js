@@ -52,8 +52,8 @@ async function boot(retry=false){
   notice.textContent=readyText+' · 계산 엔진 준비 중…';
   if(!runtime)runtime=loadRuntime().catch(error=>{runtime=null;throw error;});
   const [py,code,raw]=await Promise.all([
-    runtime,verifiedText('desk.py','b6ead474fe76814b3757f2e71abc5b04d0b91bb977b7398283d458dc320a8526',retry),
-    verifiedText('evidence.json','0b20d977aa1da8927b1bf58a6100c703600e5c377daf6049ab16cd6cbeadd40b',retry)
+    runtime,verifiedText('desk.py','8f0cb22ab7b9dee71ad109cb72f47af7e300f30aecf1dab215c4bbde1df92776',retry),
+    verifiedText('evidence.json','bb13894a25cd234d09e8781451622b5d3ae64ba716610e58fe67c5a8e4989d84',retry)
   ]);
   py.globals.set('raw',raw);
   py.runPython(code+'\ndata=json.loads(raw)');
@@ -88,7 +88,7 @@ async function deskFetch(url,opts={}){
     const cached=await Promise.race([initial,engine.then(call=>call?null:initial)]);
     if(cached)return Response.json(cached);
   }
-  if(['/evidence/search','/query','/scenario','/quarters/scenario','/quarters/compare','/quarters/investment','/prediction','/investment/preview'].includes(path)){
+  if(['/evidence/search','/query','/scenario','/quarters/cash','/quarters/scenario','/quarters/compare','/quarters/investment','/prediction','/investment/preview'].includes(path)){
     const call=await engine;
     if(!call)throw Error('Python unavailable');
     const result=JSON.parse(call(path,JSON.stringify(args)));

@@ -1752,6 +1752,15 @@ async function loadWatch(mode){
 function dartPosition(url,text){
   return url+'#:~:text='+encodeURIComponent(text).replaceAll('-','%2D');
 }
+function filingSection(parent,item,receipt){
+  const hint=item.section_hint;
+  if(hint?.automatic_use!==false||!hint.label||!/^\d{14}$/.test(receipt)||
+      !item.url?.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+receipt+'&')||
+      !hint.url?.startsWith(item.url+'#:~:text='))return false;
+  link(parent,'DART 원문 · '+hint.label,hint.url).className='filingSection';
+  add(parent,'div','항목 위치 안내 · 수치와 정정 여부는 원문에서 확인하세요.','muted');
+  return true;
+}
 function acquisitionNote(entry,item){
   const info=item.capex;
   if(!info)return;
@@ -1891,13 +1900,12 @@ function displayPublic(data,impact,day,bar,left,right){
     acquisitionNote(entry,item);
     noticeNote(entry,item.ir_notice);
     if(item.version){
-      const d=add(entry,'details','');
       const targeted=item.capex?.verified||item.ir_notice?.verified;
-      add(d,'summary',targeted?'수집 판본 '+item.version:'첫 열람 구간과 수집 근거');
-      if(!targeted){
-        add(d,'p',item.excerpt+'…');
-        link(d,'본문 '+item.version,item.url);
+      if(!targeted&&!filingSection(entry,item,item.receipt)){
+        add(entry,'div','이 기준일에 확인된 원문 항목이 없습니다.','muted');
       }
+      const d=add(entry,'details','');
+      add(d,'summary','수집 판본 '+item.version);
       add(d,'div','수집 '+collectionStamp(item.collected)+' · SHA-256 '+item.digest,'muted');
     }else add(entry,'p','본문 미수집 · 다음 실행 재시도');
   }

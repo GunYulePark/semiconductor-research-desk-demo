@@ -168,7 +168,7 @@ nav{flex-wrap:wrap}
 #marketView aside{background:#fff1d4;color:#754500;border-left:3px solid #ce8404;padding:12px 16px;margin:14px 0}
 #marketView :is(summary,select){cursor:pointer;padding:6px}
 #marketView a{color:#07685d}
-#marketView .eventLink{display:flex;gap:18px;flex-wrap:wrap;margin:6px 0}
+#marketView .eventLink,#sectorsView .eventLink{display:flex;gap:18px;flex-wrap:wrap;margin:6px 0}
 #marketView button,#predictionView button{color:#163752;margin:3px}
 #investmentView{margin:22px 2.4%}
 #investmentView>.line{background:#163752;border-radius:10px;color:white;padding:12px 20px;flex-wrap:wrap}

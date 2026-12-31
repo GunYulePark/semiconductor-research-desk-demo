@@ -1921,15 +1921,24 @@ function marketTable(box,entries,issuer,stock,index){
     }
   }
 }
+function filingClockLinks(parent,event){
+  const line=add(parent,'div','','eventLink');
+  const stamp=event.receipt.slice(0,8).replace(/(\d{4})(\d{2})(\d{2})/,'$1.$2.$3');
+  if(!/^\d{14}$/.test(event.receipt)||!event.url.startsWith('https://dart.fss.or.kr/dsac001/mainY.do?selectDate='+stamp+'&')){
+    add(line,'span','목록 날짜·접수번호 재검토 필요');
+    return;
+  }
+  const clock=link(line,event.clock+' KST · DART 목록 '+event.row+'행',event.url+'#r_'+event.receipt);
+  clock.className='filingClock';
+  link(line,event.title+' · '+event.receipt,'https://dart.fss.or.kr/dsaf001/main.do?rcpNo='+event.receipt);
+}
 function marketEvent(box,r,data){
   box.replaceChildren();
   const card=add(box,'section','');
   add(card,'h3',r.q+' · '+r.published+' '+r.filing.clock+' KST　'+(r.after?'정규장 마감 이후':'정규장 마감 전'));
   add(card,'p','정규장 종료 '+r.close+' · 첫 반응 거래일 '+(r.first||'아직 도래하지 않음')+' · 전 분기 대비 재고 증감 '+(r.delta===null?'미확인':predNumber(r.delta)+'백만 원'));
   for(const e of [r.filing,...r.peers]){
-    const line=add(card,'div','','eventLink');
-    link(line,e.clock+' '+e.title,'https://dart.fss.or.kr/dsaf001/main.do?rcpNo='+e.receipt);
-    link(line,'DART 시각 · 목록 '+e.row+'행',e.url);
+    filingClockLinks(card,e);
   }
   if(r.peers.length)add(card,'aside','동일 발행사 당일 다른 공시 '+r.peers.length+'건 · 개별 사건의 효과를 분리할 수 없습니다.');
   else add(card,'p','같은 날 DART 유가증권 목록의 다른 자사 공시는 확인되지 않았습니다. 뉴스와 거시 사건은 조사 범위 밖입니다.','muted');
@@ -2121,10 +2130,7 @@ function sectorProof(card,firm){
       add(line,'small','　'+c.label+' · '+c.span+' '+c.raw+'백만 원');
     }
   }
-  for(const event of firm.events){
-    const line=add(details,'p','');
-    link(line,event.clock+' '+event.title+' · 목록 '+event.row+'행',event.url);
-  }
+  for(const event of firm.events)filingClockLinks(details,event);
   add(details,'h4','종가 대조 · 네이버 일봉의 날짜별 다섯 번째 필드');
   add(details,'p','아래 표는 수집 당시의 시작·종료 종가입니다. 원자료 링크는 현재 제공되는 전체 일봉 XML이며 과거 수집본과 다를 수 있습니다.','muted');
   marketTable(details,firm.reactions,firm.name,firm.stock,firm.index);

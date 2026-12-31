@@ -946,12 +946,17 @@ function setupModel(){
 async function runScenario(){
   const id=++modelRequest;
   const result=$('profit'), proof=$('proof'), refs=$('baseSources');
-  [result,proof,refs].forEach(n=>n.replaceChildren());
+  result.replaceChildren();
+  function clearSources(){
+    proof.replaceChildren();
+    refs.replaceChildren();
+    delete proof.sourceKey;
+  }
   add(result,'h2','2024년 3분기 · 내부 모의 추정');
   const req={day:$('day').value};
-  if(!req.day)return;
+  if(!req.day){clearSources();return;}
   for(const key of Object.keys(fields)){
-    if(!$(key).value){add(result,'p','조정 값을 입력해 주세요.');return;}
+    if(!$(key).value){clearSources();add(result,'p','조정 값을 입력해 주세요.');return;}
     req[key]=$(key).value;
   }
   try{
@@ -959,9 +964,10 @@ async function runScenario(){
     const data=await response.json();
     if(id!==modelRequest)return;
     if(!response.ok){
+      clearSources();
       add(result,'p',typeof data.detail==='string'?data.detail:'입력 범위와 소수 자릿수를 확인하세요.');return;
     }
-    if(!data.available){add(result,'p','해당 기준일에는 필요한 보고서와 공시를 모두 확인할 수 없습니다.');return;}
+    if(!data.available){clearSources();add(result,'p','해당 기준일에는 필요한 보고서와 공시를 모두 확인할 수 없습니다.');return;}
     const {base,changed,delta,ds,previous}=data;
     add(result,'p','단위 십억원 · 계산 후 소수 둘째 자리까지 표시','muted');
     const table=add(result,'table','');
@@ -992,6 +998,21 @@ async function runScenario(){
     add(result,'p','제품별 전기 매출에 단가와 비트 출하량 변화를 곱하고 기타 매출을 더합니다. 환율은 고정하고 제품 구성은 별도로 가산하지 않습니다.');
     add(result,'p','영업이익 = 매출 × (1 − 원가율 '+amount(changed.rate)+'%) − 판관비 '+amount(changed.values['판관비']));
     add(result,'aside','기준 모형 − DS 전망　매출 '+amount(data.gaps['매출'])+' · 영업이익 '+amount(data.gaps['영업이익'])+' 십억원. 전기 원가율과 판관비를 유지한 내부 계산입니다. 차이를 특정 원인에 귀속하지 않습니다.');
+    // Keep the selected document alive when only scenario assumptions change.
+    const key=JSON.stringify([req.day,ds,previous,base.rate]);
+    if(proof.sourceKey!==key){
+      clearSources();
+      renderModelSources(proof,refs,ds,previous,base);
+      proof.sourceKey=key;
+    }
+  }catch{
+    if(id===modelRequest){
+      clearSources();
+      add(result,'p','모형 조회에 실패했습니다.');
+    }
+  }
+}
+function renderModelSources(proof,refs,ds,previous,base){
     add(proof,'h2','입력 근거');
     const source=add(proof,'div','');source.id='modelSource';
     const choices=new Map();
@@ -1048,8 +1069,6 @@ async function runScenario(){
     add(proof,'p','전기 연결 매출원가 ÷ 매출 = 기준 원가율 '+amount(base.rate)+'%. 판관비는 전기 금액을 사용했습니다.');
     if(ds.warning)add(proof,'aside',ds.warning);
     preview(...modelSelection,false);
-    
-  }catch{if(id===modelRequest)add(result,'p','모형 조회에 실패했습니다.');}
 }
 
 ;

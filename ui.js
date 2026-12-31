@@ -2458,6 +2458,43 @@ function predRow(body,values){
   for(const value of values)add(row,'td',typeof value==='number'?predNumber(value):value);
   return row;
 }
+function predictionProof(td,history,test,key,day){
+  const inventory=key==='inventory',q4=test.q.endsWith('Q4');
+  const target=history.findIndex(r=>r.q===test.q);
+  const actual=inventory?test.delta:test[key].actual;
+  const refs=inventory?history.slice(target-2,target):history.slice(target-(q4?1:0),target+1);
+  const field=inventory?key:q4?key+'_ytd':key;
+  const span=inventory?'기말':q4?'누적':'3개월';
+  const metric={sales:/^(매출액|영업수익)/,profit:/^영업이익/,inventory:/^재고자산/}[key];
+  try{
+    const origin=history[target-1],result=history[target];
+    if(target<2||origin.q!==test.origin||origin.published!==test.asof||history[target-2].published>=test.asof||
+       result.published!==test.published||test.asof>=test.published||test.published>day)throw Error();
+    const ordinal=q=>Number(q.slice(0,4))*4+Number(q.at(-1));
+    const inputs=refs.reverse().map((ref,i)=>{
+      const cell=ref.cells[field],section=ref.sections[cell.section];
+      if(ordinal(ref.q)!==ordinal(test.q)-Number(inventory)-i||
+         ref.published>(inventory?test.asof:day)||ref.receipt.slice(0,8)!==ref.published.replaceAll('-','')||
+         !section.url.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+ref.receipt+'&')||
+         !metric.test(cell.label)||cell.span!==span||!Number.isSafeInteger(cell.value)||
+         cell.raw!==(cell.value<0?'('+predNumber(-cell.value)+')':predNumber(cell.value)))throw Error();
+      return {q:ref.q,cell,url:quarterCellUrl(ref.q,section,cell)};
+    });
+    if(inputs[0].cell.value-(inputs[1]?.cell.value??0)!==actual)throw Error();
+    td.replaceChildren();
+    if(inputs.length===1){
+      link(td,predNumber(actual),inputs[0].url);
+      return;
+    }
+    td.append(predNumber(actual));
+    const calc=add(td,'div','','reviewFormula');
+    for(const [i,{q,cell,url}] of inputs.entries()){
+      if(i)calc.append(' − ');
+      const title=inventory?q:i?'3분기 누적':'연간';
+      link(calc,title,url).title=q+' '+cell.label+' '+span+' '+cell.raw+'백만 원';
+    }
+  }catch{td.textContent='재검수 필요';}
+}
 function predSources(rows){
   const box=add(predictionBox,'section','');
   add(box,'h3','분기별 입력과 원문 · 연결 기준');
@@ -2530,10 +2567,14 @@ async function loadPrediction(start='',end=''){
     add(method,'p','2021Q2 재고 증감과 2021Q3 손익 증감부터 시작해 당시 결과까지 공개된 쌍을 최소 6개 사용합니다. 매번 과거 전체로 다시 학습합니다. 기간 선택은 채점 대상만 바꿉니다.');
     const detail=add(box,'section','');
     add(detail,'h3','분기별 예측과 실제 결과');
+    add(detail,'p','재고 증감은 예측 기준 분기말과 직전 분기말의 차이입니다. 실제 손익은 금액을, 차감한 수치는 각 입력을 누르면 공시 원문이 열립니다.','muted');
     const table=predTable(detail,['대상','예측 기준일','학습 수','재고 증감','항목','재고 제외','재고 포함','실제','결과 공시','기울기','학습 재고 증감 평균']);
     for(const test of tests)for(const [key,label] of pairs){
       const v=test[key];
-      predRow(table,[test.q,test.asof,test.n,test.delta,label,v.base,v.extra,v.actual,test.published,v.slope.toFixed(5),v.center]);
+      const row=predRow(table,[test.q,test.asof,test.n,test.delta,label,v.base,v.extra,v.actual,test.published,v.slope.toFixed(5),v.center]);
+      row.className='predictionResult';
+      predictionProof(row.cells[3],history,test,'inventory',day);
+      predictionProof(row.cells[7],history,test,key,day);
     }
     predSources(history);
   }catch{if(ticket===predictionTicket)add(box,'section','검수 자료와 평가 기간을 확인하세요.');}

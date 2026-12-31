@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from types import SimpleNamespace as NS
 from math import sqrt
+from urllib.parse import quote
 from statistics import mean
 
 def visible(rows, day):
@@ -29,6 +30,7 @@ def lookup(q,day):
 
 release = NS(lookup=lookup)
 quarter_costs = NS(history=lambda day: visible(data["quarters"],day))
+cash_purchases = NS(reviewed=lambda: data['purchases'])
 db=None
 
 def search(db,q,day):
@@ -902,8 +904,113 @@ def quarter_history(result):
         records.append(dict(source=result['issuer'], kind='DART 연결 · ' + role, published=ref['published'], detail=detail, url=ref['section']['url']))
     return records
 
+def cash_request(text, scope):
+    s = re.sub('(?<!\\d)000660(?!\\d)', 'sk하이닉스', text.lower())
+    s = re.sub('\\s+', '', s).rstrip('?？.')
+    if not re.search('유형자산|capex|설비투자|(?:장비|asml|계약).*(?:지급|결제)', s):
+        return None
+    empty = dict(state='clarify', q=None, period=None)
+    if scope != '연결' or '별도' in s:
+        return empty
+    if re.search('계약|장비|asml|발주|특정|공급사|거래처|업체별|개별|선급금', s):
+        return dict(empty, state='contract')
+    match = re.search('(?<!\\d)((?:20)?\\d\\d)년?(?:q([1-4])|([1-4])분기)', s)
+    if not match:
+        return empty
+    q = '20' + match[1][-2:] + 'Q' + (match[2] or match[3])
+    rest = s[:match.start()] + ' ' + s[match.end():]
+    rest = re.sub('(?:sk하이닉스|skhynix|하이닉스)(?:의)?', '', rest, count=1)
+    rest = re.sub('(?:연결|전사|실제|공시)(?:기준)?', '', rest.replace(' ', ''))
+    rest = re.sub('(?:은|는|이|가|을|를)?(?:얼마(?:였나요|인가요|입니까|야)?|알려주세요|확인해주세요|조회|보여주세요)$', '', rest)
+    periods = re.findall('3개월|당분기|누적|누계', rest)
+    if len(periods) > 1:
+        return empty
+    period = '누적' if periods and periods[0] in ('누적', '누계') else '3개월'
+    rest = re.sub('3개월|당분기|누적|누계', '', rest)
+    if not re.fullmatch('유형자산(?:의)?취득(?:에따른|관련)?(?:(?:현금)?(?:지급액|지출액|지급금액|지급)|현금유출액?)', rest):
+        return empty
+    return dict(state='request', q=q, period=period)
+
+def cash_result(request, day, purchases, interim):
+    """Use only original current and prior YTD outflows, in KRW millions."""
+    if request['state'] != 'request':
+        return dict(request, sources=[])
+    q, period = (request['q'], request['period'])
+    if not re.fullmatch('20\\d\\dQ[1-4]', q) or period not in ('3개월', '누적'):
+        raise ValueError('지급 기간 확인 필요')
+    visible = {}
+    for row in purchases + interim:
+        if date.fromisoformat(row['published']) > day or row['q'][:4] != q[:4]:
+            continue
+        if row['q'] in visible:
+            raise ValueError('지급 판본 중복')
+        visible[row['q']] = row
+    if q not in visible:
+        return dict(request, state='missing', sources=[])
+    targets = [q]
+    if period == '3개월' and (not q.endswith('1')):
+        targets.append(q[:-1] + str(int(q[-1]) - 1))
+    refs = []
+    for key in targets:
+        if key not in visible:
+            raise ValueError('직전 누적 공시 누락')
+        row = visible[key]
+        if 'cells' in row:
+            c = row['cells']['outflow']
+            source = row['sections'][c['section']]
+            link = c['link']
+        else:
+            c, source, link = (row['cell'], row['source'], row['link'])
+        receipt = row['receipt']
+        end = key[:4] + '.' + ('03.31', '06.30', '09.30', '12.31')[int(key[-1]) - 1]
+        if c['unit'] != '백만원' or c['label'] != '유형자산의 취득' or c['col'] != 2 or (end not in c['period']) or (key[:4] + '.01.01' not in c['period']) or (type(c['value']) is not int) or (c['value'] >= 0) or (c['raw'] != f"({-c['value']:,})") or (not re.fullmatch('[0-9]{14}', receipt)) or (receipt[:8] != row['published'].replace('-', '')) or (not source['url'].startswith('https://dart.fss.or.kr/report/viewer.do?rcpNo=' + receipt + '&')) or (not re.fullmatch('[0-9a-f]{64}', source['sha256'])) or (link != source['url'] + '#:~:text=' + quote(c['raw'], safe='')) or (refs and row['published'] >= refs[0]['published']):
+            raise ValueError('유형자산 지급 원문 검수 필요')
+        refs.append(dict(q=key, published=row['published'], receipt=receipt, cell=c, section=source, link=link))
+    paid = -refs[0]['cell']['value'] + (refs[1]['cell']['value'] if len(refs) == 2 else 0)
+    if paid < 0:
+        raise ValueError('누적 지급 감소 검토 필요')
+    return dict(request, state='verified', sources=refs, paid=paid, unit='백만원', issuer='SK하이닉스', scope='연결', published=refs[0]['published'], basis='published', method='ytd_difference' if len(refs) == 2 else 'reported')
+
+def cash_question(result):
+    state = result['state']
+    if state == 'verified':
+        return dict(rule='CF1', hypothesis='지급 시점과 생산능력 증가 시점의 차이', question='이번 지급액 중 기존 설비 유지와 신규 증설의 비중은 각각 얼마이고, 증설분은 언제 양산에 투입되나요?', reason='연결 현금흐름표는 유형자산 취득 지급액을 보여 줍니다. 계약별 배분과 실제 가동 시점은 추가 확인이 필요합니다.', choices={})
+    if state == 'contract':
+        return dict(rule='CF2', hypothesis='개별 계약 지급액 확인 필요', question='해당 계약의 지급 일정과 실제 지급액을 확인할 수 있는 계약별 자료가 있나요?', reason='전사 유형자산 취득 현금 유출을 특정 계약에 배분할 근거가 없습니다.', choices={})
+    if state == 'error':
+        return dict(rule='CF4', hypothesis='원문 재검수 필요', question='해당 분기와 직전 누적 공시의 판본을 다시 확인할까요?', reason='지급액 근거를 검증하지 못해 금액을 표시하지 않습니다.', choices={})
+    if state == 'missing':
+        return dict(rule='CF3', hypothesis='기준일에 확인 가능한 지급 근거 부족', question='공시된 다른 분기와 비교할까요, 해당 분기 현금흐름표를 기다릴까요?', reason='해당 기준일까지 확인한 분기 지급 근거가 없어 금액을 표시하지 않습니다.', choices={})
+    return dict(rule='CF0', hypothesis='투자 금액의 기준 확인', question='투자 계획, 계약액, 회계상 취득액, 현금 지급액 중 어느 기준인가요?', reason='SK하이닉스 연결 유형자산 취득 지급액은 연도와 분기를 지정해 당분기 또는 누적으로 조회합니다.', choices={})
+
+def payment_answer(req, q, request):
+    error = None
+    try:
+        previous = recent = []
+        if request['state'] == 'request':
+            if request['q'].startswith('2026'):
+                recent = interim_view.view(req.day, 'published')['rows']
+            else:
+                previous = cash_purchases.reviewed()
+        result = cash_result(request, req.day, previous, recent)
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        error = '유형자산 지급 원문 검수 필요'
+        result = dict(request, state='error', sources=[])
+    verified = result['state'] == 'verified'
+    q.update(metric='유형자산 취득 지급액' if request['q'] else '투자 금액 확인', label=request['q'] + ' ' + request['period'] if request['q'] else '기준 미확인', preferred=request['period'] or '')
+    items = []
+    for ref in result['sources']:
+        cell = ref['cell']
+        items.append(dict(source=result['issuer'], published=ref['published'], kind='DART 연결 · 유형자산 취득', detail=f"{ref['q']} 누적 유출 · 표 {cell['table']} 행 {cell['row']} 열 {cell['col']}", url=ref['link']))
+    primary = cash_question(result)
+    chosen = interview.select(q, req.answers, primary, items, verified)
+    return dict(intent=q, facts=[], announcement=None, suggestion=chosen, history=items, quarter_evidence=None, quarter_error=error, inventory_comparison=None, payment_evidence=result)
+
 def query(req):
     q = interpret(req.text, req.day, req.scope)
+    payment = cash_request(req.text, req.scope)
+    if payment and (not q['unsupported']) and (q['metric'] == '미등록'):
+        return payment_answer(req, q, payment)
     facts = []
     if q['metric'] == '재고':
         mismatch = any((q[key] and getattr(req.answers, key) and (q[key] != getattr(req.answers, key)) for key in ('owner', 'unit')))

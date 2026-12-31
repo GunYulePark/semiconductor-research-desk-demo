@@ -60,6 +60,7 @@ for(const metric of ['매출','영업이익','매출원가','판관비']){
   for(const period of ['3개월','누적'])add($('guidedMetric'),'option',metric+' '+period);
 }
 add($('guidedMetric'),'option','자사 재고 금액');
+for(const period of ['3개월','누적'])add($('guidedMetric'),'option','유형자산 취득 지급액 '+period);
 function updateGuided(){
   $('applyGuided').disabled=!($('guidedQuarter').value&&$('guidedMetric').value&&$('day').value);
 }
@@ -237,7 +238,27 @@ function quarterCellUrl(q,section,cell){
   const second=q.endsWith('Q1')&&cell.span==='누적'&&cell.col===3;
   return section.url+'#:~:text='+(second?raw+'-,':'')+raw;
 }
-function render({intent:q,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
+function showPayment(result){
+  const box=add($('facts'),'div','','quarterAmount paymentAmount');
+  $('state').textContent=result.method==='reported'?'실제 공시 · 누적 유출':'당분기 지급액 · 공시 2건';
+  add(box,'small',result.issuer+' · 연결 · '+result.q+' '+result.period+' 유형자산 취득 지급액');
+  add(box,'b',result.paid.toLocaleString('ko-KR')+' 백만원');
+  add(box,'small',result.published+' 공시일 기준 사후 재구성 · 지급 규모는 양수로 표시');
+  const anchors=add(box,'div','','line quarterLinks');
+  const viewer=$('viewer');
+  const operands=result.sources.map(r=>(-r.cell.value).toLocaleString('ko-KR'));
+  add(viewer,'p',operands.join(' − ')+' = '+result.paid.toLocaleString('ko-KR')+' 백만원');
+  add(viewer,'p','현금흐름표 괄호는 유출입니다. '+(operands.length===2?'당기 누적 유출에서 직전 누적 유출을 뺍니다. ':'누적 유출 규모를 사용합니다. ')+'개별 계약 지급액이나 투자 계획과 구분합니다.');
+  for(const r of result.sources){
+    link(anchors,r.q+' 누적 원문',r.link);
+    const proof=add(viewer,'details','','quarterRef');
+    add(proof,'summary',r.q+' · '+r.cell.label+' '+r.cell.raw+' 백만원');
+    add(proof,'div',r.section.section+' · 표 '+r.cell.table+' · '+r.cell.row+'행 '+r.cell.col+'열');
+    link(proof,r.published+' 접수 '+r.receipt,r.link);
+    add(proof,'small','원문 확보 '+collectionStamp(r.section.collected)+' · SHA-256 '+r.section.sha256);
+  }
+}
+function render({intent:q,payment_evidence:payment,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
   for(const fact of facts){
     const template=document.createElement('template');
     template.innerHTML=fact.html;
@@ -257,7 +278,8 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
   if(q.metric==='재고' && !q.unsupported){
     add($('intent'),'div',q.inventory_unmatched?'요청한 대상·단위 미확인 · 자사 금액 표시 제외':'자사 장부금액 이력 · 고객사 및 수량은 미확인','muted');
   }
-  if(quarter) showQuarter(quarter);
+  if(payment?.state==='verified')showPayment(payment);
+  else if(quarter) showQuarter(quarter);
   else if(error){
     $('state').textContent='검증 실패';
     add($('facts'),'p',error+' · 금액 표시 보류');
@@ -288,7 +310,7 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
   if(history.length){
     const timeline=$('timeline');
     add(timeline,'h3','공개 이력 · '+history.length+'개 근거');
-    if(!facts.length&&!announcement&&!quarter&&!error)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
+    if(!facts.length&&!announcement&&!quarter&&!error&&!payment)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
     if(q.forecast_only)$('state').textContent='증권사 추정 · 실제값 제외';
     const refs=quarterRefs(quarter||comparison);
     for(const item of history){

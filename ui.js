@@ -670,6 +670,22 @@ async function showBrokerBridge(day,ticket){
   }
 }
 
+function renderQ3Sources(body,data){
+  const filed=data.state==='filed';
+  const refs=add(body,'div','','cashLine');
+  if(filed){
+    add(refs,'strong','DART 연결 3개월 · '+data.sources.sales.published+' · 백만원');
+    for(const [key,label] of Object.entries({sales:'매출',cost:'매출원가',sga:'판관비',profit:'영업이익'})){
+      const r=data.sources[key],c=r.cell;
+      const a=link(refs,label+' '+c.raw,quarterCellUrl(r.q,r.section,c));
+      a.title='표 '+c.table+' · '+c.row+'행 '+c.col+'열';
+    }
+  }else{
+    const r=data.sources.sales;
+    link(refs,r.published+' 회사 실적 발표 첫 문단',r.url+'#:~:text='+encodeURIComponent(r.excerpt));
+    add(body,'p','억원 단위로 반올림된 발표값입니다. 원가율과 판관비 효과는 분기보고서가 확인되면 표시합니다.');
+  }
+}
 async function showBrokerReview(day,ticket){
   const panel=add(view,'section','','brokerReview');
   add(panel,'h2','2024년 3분기 · 실제 실적과 전망 오차');
@@ -686,19 +702,7 @@ async function showBrokerReview(day,ticket){
     body.replaceChildren();
     const filed=data.state==='filed';
     const fmt=x=>Number(x).toLocaleString('ko-KR',{minimumFractionDigits:3,maximumFractionDigits:3});
-    const refs=add(body,'div','','cashLine');
-    if(filed){
-      add(refs,'strong','DART 연결 3개월 · '+data.sources.sales.published+' · 백만원');
-      for(const [key,label] of Object.entries({sales:'매출',cost:'매출원가',sga:'판관비',profit:'영업이익'})){
-        const r=data.sources[key],c=r.cell;
-        const a=link(refs,label+' '+c.raw,quarterCellUrl(r.q,r.section,c));
-        a.title='표 '+c.table+' · '+c.row+'행 '+c.col+'열';
-      }
-    }else{
-      const r=data.sources.sales;
-      link(refs,r.published+' 회사 실적 발표 첫 문단',r.url+'#:~:text='+encodeURIComponent(r.excerpt));
-      add(body,'p','억원 단위로 반올림된 발표값입니다. 원가율과 판관비 효과는 분기보고서가 확인되면 표시합니다.');
-    }
+    renderQ3Sources(body,data);
     add(body,'p','실제 − 전망이 양수이면 실적이 전망보다 높았습니다. 아래 금액은 십억원 단위입니다.');
     const gaps=predTable(body,['증권사 · 항목','실제','발표 전망','공통 모형','실제 − 전망','실제 − 모형','모형 − 전망']);
     for(const item of data.reviews){
@@ -1457,11 +1461,70 @@ async function runScenario(){
       renderModelSources(proof,refs,ds,previous,base);
       proof.sourceKey=key;
     }
+    scenarioReview(result,req,data);
   }catch{
     if(id===modelRequest){
       clearSources();
       add(result,'p','모형 조회에 실패했습니다.');
     }
+  }
+}
+function scenarioReview(parent,req,model){
+  const box=add(parent,'details','','scenarioReview');
+  add(box,'summary','가정 변경 전후 · 실제 실적과 비교');
+  add(box,'p','가정 기준일 '+req.day+' · 사후 모의 비교입니다. 당시 예측력을 평가하지 않습니다.');
+  if(req.day>='2024-10-24')add(box,'aside','가정 기준일에 이미 회사 실적 발표가 공개됐습니다.');
+  const label=add(box,'label','실적 확인일 (KST) ','line');
+  const day=add(label,'input','');
+  day.type='date';day.min=req.day;day.value=req.day;
+  const run=button(box,'오차 비교',compare);
+  const view=add(box,'div','','scenarioGaps');
+  let ticket=0;
+  day.oninput=()=>{ticket++;view.replaceChildren();run.disabled=false;};
+  async function compare(){
+    const id=++ticket,cutoff=day.value;
+    if(!cutoff||!day.validity.valid){
+      view.textContent='가정 기준일 이후의 실적 확인일을 선택하세요.';
+      return;
+    }
+    run.disabled=true;
+    view.textContent='실적 근거 확인 중…';
+    try{
+      const d=await fetchData('/scenario/review',{...req,review_day:cutoff});
+      if(id!==ticket||!box.isConnected)return;
+      const state=cutoff<'2024-10-24'?'pending':cutoff<'2024-11-14'?'announced':'filed';
+      if(!d.available||d.day!==req.day||d.review_day!==cutoff||d.state!==state||
+         d.mode!=='retrospective_simulation'||d.q!=='2024Q3'||d.unit!=='십억원'||d.scope!=='연결')throw Error();
+      if(state==='pending'){
+        view.textContent='확인일까지 공개된 회사 실적이 없습니다.';
+        return;
+      }
+      view.replaceChildren();
+      renderQ3Sources(view,d);
+      add(view,'p','십억원 · 오차 = 실제 − 모의. 절대오차 감소액이 양수이면 실제에 가까워졌습니다.');
+      const fmt=v=>{
+        if(v==null||!Number.isFinite(Number(v)))throw Error();
+        return Number(v).toLocaleString('ko-KR',{minimumFractionDigits:3,maximumFractionDigits:3});
+      };
+      const gaps=predTable(view,['항목','실제','기준 오차','변경 오차','절대오차 감소액']);
+      for(const [key,title] of Object.entries({sales:'매출',profit:'영업이익',cost:'매출원가',sga:'판관비'})){
+        if(state==='announced'&&['cost','sga'].includes(key))continue;
+        const m=d.metrics[key];
+        if(m.base!==model.base.values[title]||m.changed!==model.changed.values[title]||m.actual!==d.actual[key])throw Error();
+        predRow(gaps,[title,...[m.actual,m.base_gap,m.changed_gap,m.absolute_error_reduction].map(fmt)]);
+      }
+      if(state!=='filed')return;
+      add(view,'h3','영업이익 오차 분해 · 십억원');
+      const table=predTable(view,['모의안','매출 효과','원가율 효과','판관비 효과','합계']);
+      for(const [side,name] of [['base','기준'],['changed','변경']]){
+        const b=d.bridges[side],e=b.effects;
+        if(!b.available){add(view,'p',name+' · '+b.reason);continue;}
+        predRow(table,[name,...[e.sales,e.cost_rate,e.sga,b.total].map(fmt)]);
+      }
+      add(view,'p','각 모의안의 매출총이익률로 매출 차이를 먼저 반영하고 실제 매출에 원가율 차이를 적용했습니다. 실제 제품별 가격·물량 효과는 확인되지 않았습니다.','muted');
+    }catch{
+      if(id===ticket)view.textContent='가정과 실적 근거를 대조할 수 없어 오차 표시를 보류했습니다.';
+    }finally{if(id===ticket)run.disabled=false;}
   }
 }
 function renderModelSources(proof,refs,ds,previous,base){

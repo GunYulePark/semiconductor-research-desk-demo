@@ -52,6 +52,22 @@ def Scenario(day,**values):
 
 def run_browser(path,payload):
     params=json.loads(payload)
+    if path=="/scenario/review":
+        if not isinstance(params,dict):
+            raise ValueError("가정 항목을 확인하세요.")
+        day=review_date(params.pop("day",None))
+        cutoff=review_date(params.pop("review_day",None))
+        if cutoff<day or set(params)-set(ranges):
+            raise ValueError("실적 확인일과 가정 항목을 확인하세요.")
+        req=Scenario(day,**params)
+        ds=data["base"]["ds"]
+        if not visible([ds],day):
+            return dict(available=False)
+        if [r for r in reports.visible(day) if r["id"]=="ds"]!=[ds]:
+            raise ValueError("모형 기준 보고서 불일치")
+        model=calculate(ds,data["base"]["previous"],req)
+        rows=quarter_costs.history(cutoff) if cutoff>=date(2024,11,14) else []
+        return dict(available=True,**scenario_review(model,cutoff,rows))
     day=date.fromisoformat(params.pop("day"))
     if path=="/preliminary":
         basis=params.get("basis","collected")
@@ -1126,6 +1142,11 @@ def query(req):
     chosen = interview.select(q, req.answers, suggestion, items, confirmed, direct=direct)
     return dict(intent=q, facts=facts, announcement=announcement, suggestion=chosen, history=items, quarter_evidence=extra, quarter_error=error, inventory_comparison=comparison)
 
+def review_date(value):
+    if not isinstance(value, str) or len(value) != 10 or date.fromisoformat(value).isoformat() != value:
+        raise ValueError('날짜는 YYYY-MM-DD 형식으로 지정하세요.')
+    return date.fromisoformat(value)
+
 def calculate(ds, actuals, req):
 
     def value(label):
@@ -1631,15 +1652,10 @@ def profit_difference(simulated, actual):
         raise ValueError('사후 손익 차이 분해 불일치')
     return dict(available=True, formula='sales-first-v1', effects=effects, total=gap, simulated_rate_pct=base_rate * 100, actual_rate_pct=current_rate * 100, price_effect=None, volume_effect=None)
 
-def broker_review(day, comparison, rows):
-    """Use announcement precision first, then only the filed three-month amounts."""
-    if not comparison['available']:
-        return dict(available=False)
-    if str(comparison['day']) != day.isoformat() or comparison['formula'] != 'kyobo-to-ds-pq-v1' or [r['id'] for r in comparison['reports']] != ['kyobo', 'ds'] or any((r['published'] > day.isoformat() or r['published'] >= '2024-10-24' for r in comparison['reports'])):
-        raise ValueError('전망 공개 기준 불일치')
-    result = dict(available=True, day=day, q='2024Q3', unit='십억원', scope='연결', state='pending', actual={}, sources={}, reviews=[])
+def q3_actual(day, rows):
+    """Only expose 3Q24 consolidated results at the precision already published."""
     if day < date(2024, 10, 24):
-        return result
+        return dict(state='pending', actual={}, sources={})
     filed = day >= date(2024, 11, 14)
     actual = {}
     sources = {}
@@ -1658,7 +1674,53 @@ def broker_review(day, comparison, rows):
             sources[key] = item
     if filed and actual['sales'] - actual['cost'] - actual['sga'] != actual['profit']:
         raise ValueError('실제 연결 손익 불일치')
-    result.update(state='filed' if filed else 'announced', actual=actual, sources=sources, previous=comparison['previous'], model_formula=comparison['formula'])
+    return dict(state='filed' if filed else 'announced', actual=actual, sources=sources)
+
+def scenario_review(model, review_day, rows):
+    """Retrospective comparison of two internal simulations, both frozen at the same cutoff."""
+    day = model['inputs'].day
+    if review_day < day:
+        raise ValueError('실적 확인일이 가정 기준일보다 빠릅니다.')
+    if model['formula'] != 'qoq-index-v1' or model['unit'] != '십억원' or model['ds']['id'] != 'ds' or (model['ds']['issuer'] != 'SK하이닉스') or (model['ds']['published'] > day.isoformat()) or (set(model['previous']) != {'매출', '매출원가', '판관비'}):
+        raise ValueError('모의 기준 확인 필요')
+    for name in ('DRAM ASP', 'DRAM 출하', 'NAND ASP', 'NAND 출하', 'DRAM 전기매출', 'NAND 전기매출', '기타 매출'):
+        field = model['ds']['values'][name]
+        if field['period'] != ('2Q24' if name.endswith('전기매출') else '3Q24E') or field['unit'] != ('십억원' if name.endswith('매출') else '% QoQ'):
+            raise ValueError('모의 가정 단위 또는 기간 확인 필요')
+    for label, fact in model['previous'].items():
+        if fact['published'] > day.isoformat() or fact['issuer'] != 'SK하이닉스' or fact['receipt'] != '20240814001887' or (fact['metric'] != label) or (fact['scope'] != '연결') or (fact['unit'] != '백만원') or (fact['period'] != '3개월') or (fact['start'] != '2024-04-01') or (fact['end'] != '2024-06-30'):
+            raise ValueError('모의 기준 공시 확인 필요')
+    outcome = q3_actual(review_day, rows)
+    result = dict(**outcome, mode='retrospective_simulation', day=day, review_day=review_day, q='2024Q3', unit=model['unit'], scope='연결', known_at_cutoff=day >= date(2024, 10, 24), forecast_skill=False, metrics={}, bridges={})
+    if outcome['state'] == 'pending':
+        return result
+    actual = outcome['actual']
+    labels = dict(sales='매출', cost='매출원가', sga='판관비', profit='영업이익')
+    for key, value in actual.items():
+        label = labels[key]
+        base, changed = (model[side]['values'][label] for side in ('base', 'changed'))
+        before, after = (value - base, value - changed)
+        if abs(before - after - model['delta'][label]) > D('0.000001'):
+            raise ValueError('모의 조정과 오차 변화 불일치')
+        result['metrics'][key] = dict(base=base, changed=changed, actual=value, base_gap=before, changed_gap=after, absolute_error_reduction=abs(before) - abs(after))
+    if outcome['state'] == 'filed':
+        for side in ('base', 'changed'):
+            simulated = {k: model[side]['values'][label] for k, label in labels.items()}
+            result['bridges'][side] = profit_difference(simulated, actual)
+    return result
+
+def broker_review(day, comparison, rows):
+    """Use announcement precision first, then only the filed three-month amounts."""
+    if not comparison['available']:
+        return dict(available=False)
+    if str(comparison['day']) != day.isoformat() or comparison['formula'] != 'kyobo-to-ds-pq-v1' or [r['id'] for r in comparison['reports']] != ['kyobo', 'ds'] or any((r['published'] > day.isoformat() or r['published'] >= '2024-10-24' for r in comparison['reports'])):
+        raise ValueError('전망 공개 기준 불일치')
+    result = dict(available=True, day=day, q='2024Q3', unit='십억원', scope='연결', reviews=[], **q3_actual(day, rows))
+    if result['state'] == 'pending':
+        return result
+    actual = result['actual']
+    filed = result['state'] == 'filed'
+    result.update(previous=comparison['previous'], model_formula=comparison['formula'])
     for report, side in zip(comparison['reports'], ('before', 'after'), strict=True):
         gaps = {}
         simulated = {}

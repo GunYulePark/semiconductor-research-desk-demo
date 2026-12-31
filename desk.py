@@ -406,6 +406,10 @@ def financial_wording(text, stock):
     if stock:
         text = re.sub('(연결|별도|개별)재무제표상', '\\1', text)
         text = text.replace('장부가액', '장부가')
+        text = re.sub('(고객사?|거래처)보유(?=재고)', '\\1', text)
+        text = re.sub('(?<=재고)(?:가|는)?소진이(?:빨라졌|늘었)다는(?:게|건)(?=고객|거래처)', '정상화', text)
+        text = re.sub('(고객사?|거래처)창고(?:의)?기준(?:입니까|인가요|이죠)[?？.]*$', '\\1', text)
+        text = re.sub('(?<=재고)(?:가|는)?(?:줄었|감소했)다면생산(?:량)?을얼마나(?:낮춘|줄인)겁니까[?？.]*$', '감소', text)
         text = re.sub('(?<=재고)(?:가|는)?(?:부담(?:이|은)?완화|소진|가벼워졌)(?:가|이|은|는|다는건)?', '정상화', text)
         text = re.sub('(?<=정상화)(?:평가손실(?:축소|감소)|생산조절|감산)(?:와|과)?(?:관계가있습니까|때문인가요|덕분입니까|영향인가요)[?？.]*$', '', text)
         text = re.sub('(?<=고객)창고(?:얘기|이야기)?(?:입니다)?[?？.]*$', '', text)
@@ -537,7 +541,7 @@ def interpret(text, day, scope):
         conflict = '하나의 분기와 연도를 지정해 주세요.'
     elif len(quarters) > 1 or len(set(years)) > 1 or (year and has('내년|차년|올해|작년|익년|지난해|전년|금년|다음해')):
         conflict = '조회할 연도와 분기를 하나만 지정해 주세요.'
-    elif volume and has('실제|실적') and has('증가분|감소분|증감액'):
+    elif volume and has('실제|실적') and has('증가분|감소분|증감액|증가율|감소율|증감률|성장률'):
         conflict = '실제 출하 변화를 비교한 기간은 언제이며 고객의 최종 판매와 같은 방향인가요?'
         clarification_reason = '실제 출하 증감분을 확인할 직접 근거가 없습니다. 과거 계획이나 증권사 추정으로 대체하지 않습니다.'
     elif re.search('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치', checks):
@@ -627,7 +631,11 @@ def recommend(q, answers, facts):
     causes = ['출하 증가', '감산'] if qty else ['수량 감소', '평가 변동']
     if answers.cause in causes:
         follow = {'출하 증가': '최종 판매도 함께 늘었나요?', '감산': '가동률 회복 일정이 공개됐나요?', '수량 감소': '출하 증가와 감산 중 어느 쪽의 영향이 컸나요?', '평가 변동': '평가손실충당금 변동 중 환입 효과는 얼마인가요?'}
+        if owner == '고객사' and answers.cause == '감산':
+            follow['감산'] = '어느 회사의 감산을 뜻하나요? 같은 기간 가동률·생산량과 고객사 입고량을 비교할 수 있나요?'
         return ask('I4', owner + ' · ' + answers.cause + ' (모의 답변)', follow[answers.cause], context + '답변의 원인을 추가로 검증해야 합니다.')
+    if qty and owner == '고객사':
+        return ask('I2', hypothesis, '고객사 재고 수량이 줄었다면 고객사 출하 증가와 공급사 감산에 따른 입고 감소를 구분할 수 있나요?', context + '고객사 입고와 판매를 같은 기간과 제품 기준으로 확인해야 합니다.', {'cause': causes})
     return ask('I2' if qty else 'I3', hypothesis, ('감소를 뜻하신다면, ' if q.get('inventory_trend') == '정상화' else '') + owner + (' 재고 수량 감소가 출하 증가 때문인가요, 감산 때문인가요?' if qty else ' 재고 금액 감소에서 수량 감소와 단가·평가 변동의 영향을 나눠 주시겠어요?'), context + ('생산 축소로도 수량은 줄 수 있습니다.' if qty else '평가액 변화만으로도 금액이 줄 수 있어 수요 회복을 단정할 수 없습니다.'), {'cause': causes})
 
 OPTIONS = {'demand': ['재고 보충', '최종 판매 증가', '선구매'], 'commitment': ['수요 전망', '예약', '확정 주문'], 'shipment': ['출하 계획', '출하 실적'], 'stage': ['생산 개시', '고객 인증', '첫 출하'], 'delay': ['장비 반입', '양산 일정', '영향 미확인'], 'driver': ['판매단가', '출하량', '제품 구성']}
@@ -726,6 +734,8 @@ def select(q, answers, primary, items, confirmed):
             basis = '관련 자료 · 직접 근거 미확인'
         elif rule == 'F1' and items:
             basis = '추정 자료 · 실적 근거 아님'
+        elif rule in ('I4', 'I7'):
+            basis = '직접 근거 없음 · 원인은 모의 답변'
         elif rule.startswith('known-'):
             basis = '입력 발언 또는 모의 답변'
         else:

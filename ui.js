@@ -1174,6 +1174,9 @@ async function loadWatch(mode){
     }
   }catch{if(ticket===watchTicket)add(watchView,'p','저장 자료 조회 실패 · 자료 버전 및 서버 확인 필요');}
 }
+function dartPosition(url,text){
+  return url+'#:~:text='+encodeURIComponent(text).replaceAll('-','%2D');
+}
 function acquisitionNote(entry,item){
   const info=item.capex;
   if(!info)return;
@@ -1186,13 +1189,19 @@ function acquisitionNote(entry,item){
   }
   const panel=add(entry,'div','','acquisition');
   add(panel,'h3','설비투자 검토 · 실적 가정 미반영');
-  add(panel,'strong','총 예상 취득가액 '+info.won+'원');
+  link(panel,'총 예상 취득가액 '+info.won+'원 · 원문',dartPosition(item.url,info.won));
   add(panel,'p','IR 확인 질문 · '+info.question);
   add(panel,'p',info.reason);
   const detail=add(panel,'details','');
   add(detail,'summary','공시 원문 위치 및 환산식');
-  link(detail,'DART 본문 · 표 1',item.url);
-  for(const f of info.fields)add(detail,'p',f.label+'　'+f.value+' · '+f.row+'행 '+f.col+'열');
+  add(detail,'p','원문 강조를 지원하지 않는 브라우저에서는 표 1의 행과 열을 확인하세요.','muted');
+  for(const f of info.fields){
+    link(add(detail,'p',''),f.label+'　'+f.value+' · '+f.row+'행 '+f.col+'열',dartPosition(item.url,f.value));
+  }
+  for(const [label,target] of [['계약금액','계약금액 €'+info.eur_million+'백만을'],['환율',info.rate+'원/EUR'],
+    ['분할 지급','분할하여 대금을 지급할 예정입니다'],['인도 일정','최종 기계장치를 인도받을 것으로 예상되는 일자']]){
+    link(add(detail,'div',''),label+' 원문',dartPosition(item.url,target));
+  }
   add(detail,'p','계약금액 '+info.eur_million+'백만 EUR × 1,000,000 × '+info.rate+'원/EUR = '+info.won+'원');
   add(detail,'p','환율·분할 지급·인도 일정 근거 · 표 1 '+info.note_row+'행 '+info.note_col+'열. 실제 취득가액과 일정은 변동될 수 있습니다.','muted');
 }
@@ -1220,8 +1229,7 @@ function noticeDrafts(panel,info){
     const row=add(box,'div','','filing irDraft'), c=q.citation;
     add(row,'strong',q.question);
     add(row,'p',q.reason);
-    add(row,'blockquote',c.quote);
-    link(row,'DART 표 '+c.table+' · '+c.row+'행 '+c.col+'번째 셀',info.url);
+    link(row,'의제 원문 · DART 표 '+c.table+' · '+c.row+'행 '+c.col+'번째 셀',dartPosition(info.url,c.quote));
   }
 }
 function noticeNote(entry,info){

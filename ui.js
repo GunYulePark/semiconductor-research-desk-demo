@@ -1612,6 +1612,25 @@ const industryView=$('industryView');
 let industryTicket=0;
 $('industry').onclick=()=>navigate('industry');
 $('day').addEventListener('input',()=>{if(!industryView.hidden)loadIndustry();});
+function industryLinks(parent,item){
+  const korea=item.url==='https://www.korea.kr/news/policyNewsView.do?newsId=148934599';
+  const micron=item.url==='https://investors.micron.com/news/press-release/2024/Micron-Technology-Inc--Reports-Results-for-the-Fourth-Quarter-and-Full-Year-of-Fiscal-2024-09-25-2024/default.aspx';
+  if(!korea&&!micron)return false;
+  const quotes=(item.quote||item.excerpt||'').split(' / ');
+  const positions=korea?new Map([
+    ['반도체 수출은 136억 달러','9월 반도체 수출'],
+    ['반도체 수출은 분기 기준 역대 최대 실적인 367억 달러','3분기 반도체 수출']
+  ]):new Map([['Revenue of $7.75 billion','Micron FY2024 4분기 매출']]);
+  if(!quotes.every(q=>positions.has(q)))return false;
+  for(const quote of quotes){
+    // Finish the Korean word at the particle, as required by text fragments.
+    const target=dartPosition(item.url,quote+(korea?'를':''));
+    const label=positions.get(quote)+' · '+item.published+' 발표 원문';
+    link(add(parent,'div',''),label,target).className='industrySource';
+  }
+  if(micron)add(parent,'div','사이트 접속 확인 후 강조가 보이지 않으면 분기 실적 요약의 첫 매출 항목을 확인하세요.','muted');
+  return true;
+}
 async function loadIndustry(){
   const id=++industryTicket,day=$('day').value;
   industryView.replaceChildren();
@@ -1634,8 +1653,7 @@ async function loadIndustry(){
       add(card,'strong',item.period);
       add(card,'b',Number(item.million_usd).toLocaleString('ko-KR')+' 백만 달러');
       add(card,'div',item.raw+' '+item.unit+' × '+item.factor.toLocaleString('ko-KR'),'muted');
-      add(card,'blockquote',item.quote);
-      link(card,'발표 원문 · '+item.published,item.url);
+      if(!industryLinks(card,item))link(card,'발표 원문 · '+item.published,item.url);
       add(card,'p','한국 기준 사용일 · '+item.available,'muted');
       if(item.kind==='해외 기업 발표'){
         add(card,'div','미국 현지 발표 시각은 자료에서 확인하지 못해 다음 한국 날짜 종료부터 반영합니다.');
@@ -1696,6 +1714,7 @@ async function loadBrief(){
           continue;
         }
         if(contractLinks(card,i,i.quote,i.source+' · '+i.published))continue;
+        if(industryLinks(card,i))continue;
         const url=i.url==='https://news.skhynix.co.kr/3q-2024-business-results/'?
           i.url+'#:~:text='+encodeURIComponent(i.quote):i.url;
         link(card,i.source+' · '+i.published,url);
@@ -2108,7 +2127,8 @@ async function loadSectors(){
         if(item.cautions?.length)add(card,'aside','판단 보류 · '+item.cautions.join(' / '));
         const contract=contractLinks(card,item,item.excerpt,item.issuer+' · '+item.published);
         const titleLink=companyTitle(card,item,item.excerpt,item.issuer+' · '+item.published);
-        if(!contract&&!titleLink&&item.excerpt)add(card,'blockquote',item.excerpt);
+        const signal=industryLinks(card,item);
+        if(!contract&&!titleLink&&!signal&&item.excerpt)add(card,'blockquote',item.excerpt);
         if(item.warning)add(card,'aside',item.warning);
         const report=/^(ds|kyobo)-(.+)$/.exec(item.key);
         if(report){
@@ -2119,7 +2139,7 @@ async function loadSectors(){
           else add(card,'aside','검수된 원문 위치 없음');
         }else if(item.key==='earnings'){
           link(card,'회사 발표 문단 열기',item.url+'#:~:text='+encodeURIComponent(item.excerpt));
-        }else if(!contract&&!titleLink)link(card,'원문 열기',item.url);
+        }else if(!contract&&!titleLink&&!signal)link(card,'원문 열기',item.url);
         add(card,'p',item.locator,'muted');
         const proof=add(card,'details','');
         add(proof,'summary','공개 '+item.published+' · 국내 사용 '+item.available);

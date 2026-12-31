@@ -149,12 +149,15 @@ function enlargeFact(f){
   hit.removeAttribute('id');hit.classList.add('verifiedCell');
   hit.setAttribute('aria-describedby','cellCaption');
   paper.replaceChildren(...clone.childNodes);
-  link(body,f.issuer+' · DART 접수 '+f.receipt,f.url);
+  link(body,f.issuer+' · DART 접수 '+f.receipt,factHref(f));
   add(body,'p','본문 '+f.version+' · SHA-256 '+f.sha256,'muted');
   d.showModal();
   const rect=hit.getBoundingClientRect(),view=paper.getBoundingClientRect();
   if(rect.bottom>view.bottom-12)paper.scrollTop=rect.top-view.top-view.height/2;
   if(rect.right>view.right-12)paper.scrollLeft=rect.right-view.right+12;
+}
+function factHref(f){
+  return f.url+'#:~:text='+encodeURIComponent(f.raw);
 }
 function openFact(f,index){
   [...$('facts').children].forEach((b,i)=>b.classList.toggle('active',i===index));
@@ -164,7 +167,7 @@ function openFact(f,index){
   const tools=add(line,'div','','sourceTools');
   button(tools,'원문 확대',()=>enlargeFact(f));
   const link=add(tools,'a','DART 원문 ↗');
-  link.href=f.url;link.target='_blank';link.rel='noreferrer';
+  link.href=factHref(f);link.target='_blank';link.rel='noreferrer';
   add(v,'div',f.issuer+' · '+f.kind+' · '+f.published+' 공개 · '+f.scope,'muted');
   add(v,'p',f.row_name+'  /  '+f.col_name+'  /  '+f.unit);
   const paper=add(v,'div','','paper');
@@ -268,7 +271,9 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
       const a=add(line,'a',item.published+' · '+item.source+' · '+item.kind+' ↗');
       const broker=item.kind==='증권사 추정'&&({'DS투자증권':'ds','교보증권':'kyobo'})[item.source];
       const label=q.metric==='출하'?q.product+' 출하':q.metric;
-      if(broker&&inputAnchors.ds[label])a.href=inputHref(broker,label);
+      const fact=facts.find(f=>f.url===item.url&&item.detail.endsWith(' / '+f.raw+' '+f.unit));
+      if(fact)a.href=factHref(fact);
+      else if(broker&&inputAnchors.ds[label])a.href=inputHref(broker,label);
       else if(announcement&&item.url===announcement.url)a.href=$('announcement').querySelector('a').href;
       else a.href=item.url;
       a.target='_blank';a.rel='noreferrer';

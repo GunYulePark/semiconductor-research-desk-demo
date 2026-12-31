@@ -551,16 +551,75 @@ async function showBrokerReview(day,ticket){
 }
 
 ;
-let rollingActive=false;
+let rollingActive='product';
+let interimBasis='collected';
 function rollingMenu(host){
   const bar=add(host,'div','','rollingMenu');
-  for(const [title,on] of [['제품별 · 2024년 3분기',false],['연결 손익 · 1~4분기',true]]){
-    const tab=button(bar,title,()=>{if(rollingActive!==on){rollingActive=on;setupModel();}});
-    tab.classList.toggle('active',on===rollingActive);
-    tab.setAttribute('aria-pressed',String(on===rollingActive));
+  for(const [title,key] of [['제품별 · 2024년 3분기','product'],['연결 손익 · 1~4분기','rolling'],['2026년 실제 실적','interim']]){
+    const tab=button(bar,title,()=>{if(rollingActive!==key){rollingActive=key;setupModel();}});
+    tab.classList.toggle('active',key===rollingActive);
+    tab.setAttribute('aria-pressed',String(key===rollingActive));
   }
-  if(rollingActive)rollingPanel(host);
-  return rollingActive;
+  if(rollingActive==='interim')interimPanel(host);
+  if(rollingActive==='rolling')rollingPanel(host);
+  return rollingActive!=='product';
+}
+function interimPanel(host){
+  const panel=add(host,'section','','rollingPanel interimPanel');
+  const day=$('day').value;
+  add(panel,'h2','SK하이닉스 · 2026년 분기 실적');
+  const controls=add(panel,'div','','line');
+  const select=add(controls,'select','');
+  select.setAttribute('aria-label','분기 조회 기준');
+  select.add(new Option('원문 확보일 기준','collected'));
+  select.add(new Option('공시일 기준 · 사후 재구성','published'));
+  select.value=interimBasis;
+  select.onchange=()=>{interimBasis=select.value;setupModel();};
+  if(day!=='2026-12-31')button(controls,'2026-12-31 기준으로 보기',()=>asOf('2026-12-31'));
+  add(panel,'p',day+' 한국 시각 일 마감 · '+(interimBasis==='published'?
+    '공시일로 복원한 자료입니다. 당시 시스템 보유 여부와 장중 공개 시각은 확인되지 않았습니다.':
+    '계산에 필요한 원문을 모두 확보한 분기만 표시합니다.'),'muted');
+  const out=add(panel,'div','공시 확인 중…','interimResults');
+  out.setAttribute('aria-live','polite');
+  const basis=interimBasis;
+  fetchData('/interim?day='+day+'&basis='+basis).then(data=>{
+    if(!out.isConnected)return;
+    if(data.day!==day||data.basis!==basis||data.scope!=='연결'||data.unit!=='백만원')throw Error();
+    out.replaceChildren();
+    if(!data.rows.length){
+      add(out,'aside','선택한 기준일까지 조회할 수 있는 2026년 분기 실적이 없습니다.');
+      return;
+    }
+    add(out,'p','연결 · 백만원 · 금액을 누르면 DART 원문 위치가 열립니다. 유형자산 취득 지급액은 회사 전체 기준입니다.');
+    const grid=add(out,'div','','rollingGrid');
+    for(const row of data.rows){
+      const card=add(grid,'div','','rollingCard interimCard');
+      add(card,'strong',row.q+' · 실제');
+      add(card,'div','공시 '+row.published,'muted');
+      const field=(parent,label,c,period=row.q)=>{
+        const line=add(parent,'div','','interimLine');
+        add(line,'span',label);
+        const a=link(line,c.raw,c.link);
+        a.title=period+' '+c.span+' · 표 '+c.table+' · '+c.row+'행 '+c.col+'열';
+        a.setAttribute('aria-label',period+' '+label+' '+c.raw+' 원문');
+      };
+      const metrics={sales:'매출',cost:'매출원가',sga:'판관비',profit:'영업이익'};
+      for(const [key,label] of Object.entries(metrics))field(card,label,row.cells[key]);
+      field(card,'기말 재고',row.cells.inventory);
+      const paid=add(card,'details','','interimPaid');
+      add(paid,'summary','유형자산 지급액 '+row.paid.toLocaleString('ko-KR'));
+      add(paid,'p','괄호는 현금 유출입니다. '+(row.paid_sources.length===1?'1분기 누적 유출의 절댓값입니다.':'당기 누적 유출 규모에서 직전 누적 유출 규모를 뺍니다.'));
+      for(const q of row.paid_sources){
+        const source=data.rows.find(r=>r.q===q);
+        field(paid,q+' 누적',source.cells.outflow,q);
+      }
+      const proof=add(card,'details','','interimProof');
+      add(proof,'summary','누적 손익과 공시 판본');
+      for(const [key,label] of Object.entries(metrics))field(proof,label+' 누적',row.cells[key+'_ytd']);
+      add(proof,'p','접수 '+row.receipt+' · 원문 확보 완료 '+collectionStamp(row.collected));
+      for(const s of row.sections)add(proof,'p',s.section+' · '+collectionStamp(s.collected)+' · SHA-256 '+s.sha256,'muted');
+    }
+  }).catch(()=>{out.textContent='분기 자료를 검증하지 못했습니다. 기준일을 다시 선택해 주세요.';});
 }
 function releaseWarning(parent,step,day){
   const e=step.timing?.evidence;
@@ -582,7 +641,7 @@ function rollingPanel(host){
   horizon.setAttribute('aria-label','모의 기간');
   for(let n=1;n<=4;n++)horizon.add(new Option(n+'개 분기',n));
   horizon.value='4';
-  add(panel,'p','마지막 공개 정기보고서가 기준입니다. 잠정실적은 반영하지 않습니다. 전사 가격·물량 지수는 모의 가정이며 실제 제품별 단가·출하량과 구분합니다.','muted');
+  add(panel,'p','모의 기준은 2021~2025년 표본에서 기준일까지 공개된 마지막 정기보고서입니다. 2026년 실제 실적은 별도 탭에서 확인하세요. 잠정실적은 반영하지 않습니다. 전사 가격·물량 지수는 모의 가정이며 실제 제품별 단가·출하량과 구분합니다.','muted');
   add(panel,'p','직전 분기 대비 변화를 입력하세요. 가격과 물량은 곱하고 원가율과 판관비 증감은 더해 누적합니다. 기준일 변경 시 초기화됩니다.');
   const names={price_pct:'가격 (%)',volume_pct:'물량 (%)',cost_pp:'원가율 (%p)',sga_delta:'판관비 (백만원)'};
   const grid=add(panel,'div','','rollingGrid');

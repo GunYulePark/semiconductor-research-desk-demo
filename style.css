@@ -364,3 +364,11 @@ header #day{color:#162941;font-size:14px;font-weight:600}
 .predScroll button.priceAction:hover{background:#e4f4f1}
 #detailBody section{overflow-wrap:anywhere}
 #detailBody .predScroll :is(td,th){white-space:nowrap;font-size:14px;padding:7px}
+
+.interimPanel .line{margin-top:12px;gap:8px}
+.interimPanel select,.interimCard{min-width:0;max-width:100%}
+.interimCard>strong{font-size:18px}
+.interimLine{display:flex;justify-content:space-between;gap:5px;align-items:baseline;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid #d7e6e4;font-size:14px}
+.interimLine a{font-weight:650;font-variant-numeric:tabular-nums}
+.interimCard summary{font-weight:600;cursor:pointer}
+.interimCard .muted{font-size:13px;overflow-wrap:anywhere}

@@ -2500,7 +2500,7 @@ function predictionProof(td,history,test,key,day){
     td.replaceChildren();
     if(inputs.length===1){
       link(td,predNumber(actual),inputs[0].url);
-      return;
+      return true;
     }
     td.append(predNumber(actual));
     const calc=add(td,'div','','reviewFormula');
@@ -2509,7 +2509,49 @@ function predictionProof(td,history,test,key,day){
       const title=inventory?q:i?'3분기 누적':'연간';
       link(calc,title,url).title=q+' '+cell.label+' '+span+' '+cell.raw+'백만 원';
     }
-  }catch{td.textContent='재검수 필요';}
+    return true;
+  }catch{td.textContent='재검수 필요';return false;}
+}
+function predictionEffect(row,test,key,label,history,day){
+  const v=test[key],i=history.findIndex(r=>r.q===test.q);
+  const prior=history.slice(0,i);
+  if(i<8||test.n!==i-2||prior.some(r=>r.published>test.asof))return false;
+  const x=[],y=[];
+  for(let j=1;j<i-1;j++){
+    x.push(prior[j].inventory-prior[j-1].inventory);
+    y.push(prior[j+1][key]-prior[j][key]);
+  }
+  const sum=values=>values.reduce((a,b)=>a+b,0);
+  const center=sum(x)/x.length,change=sum(y)/y.length;
+  const variance=sum(x.map(a=>(a-center)**2));
+  const slope=variance?sum(x.map((a,k)=>(a-center)*(y[k]-change)))/variance:0;
+  const base=prior.at(-1)[key]+change,impact=slope*(test.delta-center);
+  const near=(a,b)=>Number.isFinite(a)&&Math.abs(a-b)<=Math.max(1e-10,Math.abs(b)*1e-12);
+  if(!near(v.base,base)||!near(v.center,center)||!near(v.slope,slope)||!near(v.extra,base+impact))return false;
+  const before=Math.abs(v.base-v.actual),after=Math.abs(v.extra-v.actual),gain=before-after;
+  const verdict=gain>0?'개선':gain<0?'악화':'동일';
+  const cell=row.cells[6];
+  cell.replaceChildren();
+  const action=button(cell,predNumber(v.extra)+' · '+verdict,()=>{
+    const box=$('detailBody');
+    box.replaceChildren();
+    $('detailHeading').textContent=test.q+' '+label+' · 재고 반영 효과';
+    add(box,'strong','절대오차 '+predNumber(Math.abs(gain))+'백만 원 '+verdict);
+    add(box,'p',test.asof+' 기준 · 학습 '+test.n+'개 분기 · '+test.published+' 실제 결과 공시');
+    add(box,'p','재고 제외 추정 = 직전 실적 '+predNumber(prior.at(-1)[key])+' + 학습 평균 증감 ('+predNumber(change)+') = '+predNumber(v.base));
+    add(box,'p','재고 반영분 = '+v.slope.toFixed(8)+' × ('+predNumber(test.delta)+' − ('+predNumber(center)+')) ≈ '+predNumber(v.extra-v.base));
+    add(box,'p','재고 포함 추정 = '+predNumber(v.extra)+' · 실제 '+predNumber(v.actual));
+    add(box,'p','절대오차 감소분 = 제외 오차 '+predNumber(before)+' − 포함 오차 '+predNumber(after)+' ≈ '+predNumber(gain));
+    const refs=predTable(box,['재고 증감','실제 '+label]);
+    const cells=predRow(refs,['','']).cells;
+    predictionProof(cells[0],history,test,'inventory',day);
+    predictionProof(cells[1],history,test,key,day);
+    add(box,'p','단위 백만 원 · 표시값만 반올림했습니다. 한 분기의 모형 오차 비교이며 재고가 실적에 미친 인과효과를 뜻하지 않습니다.','muted');
+    $('sourceDialog').showModal();
+  });
+  action.className='priceAction predictionEffect';
+  action.setAttribute('aria-label',test.q+' '+label+' 재고 포함 '+predNumber(v.extra)+' · 절대오차 '+verdict+' 산식');
+  return true;
 }
 function predSources(rows){
   const box=add(predictionBox,'section','');
@@ -2583,14 +2625,18 @@ async function loadPrediction(start='',end=''){
     add(method,'p','2021Q2 재고 증감과 2021Q3 손익 증감부터 시작해 당시 결과까지 공개된 쌍을 최소 6개 사용합니다. 매번 과거 전체로 다시 학습합니다. 기간 선택은 채점 대상만 바꿉니다.');
     const detail=add(box,'section','');
     add(detail,'h3','분기별 예측과 실제 결과');
-    add(detail,'p','재고 증감은 예측 기준 분기말과 직전 분기말의 차이입니다. 실제 손익은 금액을, 차감한 수치는 각 입력을 누르면 공시 원문이 열립니다.','muted');
+    add(detail,'p','재고 포함 추정값을 누르면 해당 분기의 절대오차 변화를 볼 수 있습니다. 재고 증감은 예측 기준 분기말과 직전 분기말의 차이입니다. 실제 손익은 금액을, 차감한 수치는 각 입력을 누르면 공시 원문이 열립니다.','muted');
     const table=predTable(detail,['대상','예측 기준일','학습 수','재고 증감','항목','재고 제외','재고 포함','실제','결과 공시','기울기','학습 재고 증감 평균']);
     for(const test of tests)for(const [key,label] of pairs){
       const v=test[key];
       const row=predRow(table,[test.q,test.asof,test.n,test.delta,label,v.base,v.extra,v.actual,test.published,v.slope.toFixed(5),v.center]);
       row.className='predictionResult';
-      predictionProof(row.cells[3],history,test,'inventory',day);
-      predictionProof(row.cells[7],history,test,key,day);
+      const input=predictionProof(row.cells[3],history,test,'inventory',day);
+      const actual=predictionProof(row.cells[7],history,test,key,day);
+      if(!input||!actual||!predictionEffect(row,test,key,label,history,day)){
+        row.cells[6].textContent='판정 보류';
+        card.textContent='표본의 입력 또는 산식이 일치하지 않아 전체 평가를 보류합니다.';
+      }
     }
     predSources(history);
   }catch{if(ticket===predictionTicket)add(box,'section','검수 자료와 평가 기간을 확인하세요.');}

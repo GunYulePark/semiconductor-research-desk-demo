@@ -341,3 +341,21 @@ nav button.active{background:#125f5b;color:white;border-color:#125f5b}
 @media(max-width:760px){
   #research .brokerReview :is(th,td):first-child{position:sticky;left:0;background:#f4f7fa;white-space:normal;width:104px;box-shadow:1px 0 #dae1e8}
 }
+
+header #day{color:#162941;font-size:14px;font-weight:600}
+#deskJumps{display:none}
+@media(max-width:730px){
+  header{padding:10px 2.5%;gap:7px}
+  header label{margin-left:0}
+  #sessionInfo{font-size:12px;padding-block:6px}
+  nav{flex-wrap:nowrap;overflow-x:auto;margin-top:8px;padding-bottom:4px;scrollbar-width:thin}
+  nav [role=group]{flex-wrap:nowrap;flex-shrink:0}
+  nav button{min-height:40px;white-space:nowrap}
+  main{margin-top:12px}
+  #deskJumps{position:sticky;top:0;z-index:3;display:grid;grid-template-columns:1fr 1fr 1.25fr 1.25fr;gap:4px;background:#f2f4f7;padding:6px 0}
+  #deskJumps button{min-height:42px;padding:6px 2px;color:#125f5b;border-color:#afcecb}
+  main>section{padding:14px}
+  main>section,#viewer{scroll-margin-top:58px}
+  main>section:focus-visible{outline:2px solid #125f5b;outline-offset:-2px}
+  #memo{min-height:72px}
+}

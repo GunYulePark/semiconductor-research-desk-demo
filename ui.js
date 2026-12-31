@@ -1,5 +1,13 @@
 const $ = id => document.getElementById(id);
 const historyItems = [];
+$('deskJumps').onclick=event=>{
+  const key=event.target.dataset.jump;
+  if(!key)return;
+  const target=key==='evidenceTop'&&$('hit')?$('viewer'):$(key);
+  target.focus({preventScroll:true});
+  if(key==='day')window.scrollTo(0,0);
+  else target.scrollIntoView({block:'start'});
+};
 let confirmedSpeech=null;
 let note = '', answers = {}, revision = 0, timer, current = -1;
 function add(parent, tag, text, cls='') {
@@ -375,6 +383,12 @@ function navigate(target){
   $('realIssuer').hidden=['replay','sectors'].includes(target);
   $('dataTags').hidden=target==='replay';
   $('fiction').hidden=target!=='replay';
+  const tools=document.querySelector('nav');
+  if(tools.scrollWidth>tools.clientWidth){
+    const active=$(chosen[1]).getBoundingClientRect(), bounds=tools.getBoundingClientRect();
+    if(active.left<bounds.left||active.right>bounds.right)
+      tools.scrollLeft+=active.left-bounds.left-(bounds.width-active.width)/2;
+  }
   window.scrollTo(0,0);
   if(target==='desk')alignEvidence();
   else chosen[3](target);

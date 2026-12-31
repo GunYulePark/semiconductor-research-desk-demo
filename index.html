@@ -38,7 +38,11 @@
 <div id="detailBody"></div>
 </dialog>
 <main>
-<section><h2>IR 메모 <small>탭 전용</small></h2>
+<div id="deskJumps" role="group" aria-label="IR 데스크 바로가기">
+<button data-jump="day">기준일</button><button data-jump="memoTop">메모</button>
+<button data-jump="evidenceTop">원문 근거</button><button data-jump="questionTop">추천 질문</button>
+</div>
+<section id="memoTop" tabindex="-1"><h2>IR 메모 <small>탭 전용</small></h2>
 <label for="memo">모의 발언</label>
 <textarea id="memo" maxlength="1000" placeholder="발언을 입력하세요">이번 3분기 매출 수준</textarea>
 <div class="line"><select id="scope" aria-label="기본 재무제표"><option>연결</option><option>별도</option></select><button id="save">발언 기록 ＋</button></div>
@@ -56,9 +60,9 @@
 <h3>시연 예문</h3><div id="samples"></div>
 <h3>발언 기록 <small id="count"></small></h3><div id="log"></div>
 <p class="muted">이 탭에서만 보관합니다. 새로고침하면 기록이 삭제됩니다.</p></section>
-<section><h2>검색 근거 <small id="state"></small><button id="openLookup">원문 검색</button></h2>
-<div id="intent"></div><div id="announcement"></div><div id="facts"></div><div id="viewer"></div><div id="timeline"></div></section>
-<section><h2>가설 검증 <small>검토 전</small></h2>
+<section id="evidenceTop" tabindex="-1"><h2>검색 근거 <small id="state"></small><button id="openLookup">원문 검색</button></h2>
+<div id="intent"></div><div id="announcement"></div><div id="facts"></div><div id="viewer" tabindex="-1"></div><div id="timeline"></div></section>
+<section id="questionTop" tabindex="-1"><h2>가설 검증 <small>검토 전</small></h2>
 <div id="panel" aria-live="polite"></div><div id="answers"></div>
 </section>
 </main><footer>개인 면접 프로젝트 · GitHub Pages · 실시간 수집, 음성 전사, 검토 승인 및 서버 저장 제외</footer>

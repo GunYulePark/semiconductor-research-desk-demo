@@ -66,6 +66,7 @@ def run_browser(path,payload):
     if path in ("/quarters/cash","/quarters/cash-review"):
         q=params.get("anchor_q")
         review=path=="/quarters/cash-review"
+        include=params.pop("include_interim",False) if review else False
         keys={"anchor_q","review_day","horizon"} if review else {"anchor_q"}
         if set(params)!=keys or not isinstance(q,str) or not re.fullmatch(r"[0-9]{4}Q[1-4]",q):
             raise ValueError("기준 분기를 확인하세요.")
@@ -75,7 +76,7 @@ def run_browser(path,payload):
         rows=visible(data["quarters"],cutoff)
         payments=derive_payments(rows,visible(data["purchases"],cutoff))
         if review:
-            return cash_review(rows,payments,day,q,cutoff,params["horizon"])
+            return cash_review(rows,payments,day,q,cutoff,params["horizon"],review_statements(cutoff,include))
         return cash_anchor(rows,payments,day,q)
     if path in ("/quarters/scenario","/quarters/compare","/quarters/investment"):
         if path=="/quarters/investment":
@@ -96,6 +97,7 @@ def run_browser(path,payload):
             validate_schedule(case)
         if path=="/quarters/compare":
             review_day=date.fromisoformat(params.pop("review_day",""))
+            include=params.pop("include_interim",False)
         limits={"price_pct":(-100,500,4),"volume_pct":(-100,500,4),
                 "cost_pp":(-100,100,4),"sga_delta":(-100000000,100000000,3)}
         steps=params.get("steps")
@@ -105,7 +107,7 @@ def run_browser(path,payload):
             raise ValueError("모든 가정을 입력하세요.")
         values=[{k:number(s[k],*v) for k,v in limits.items()} for s in steps]
         if path=="/quarters/compare":
-            return compare_path(data["quarters"],day,values,review_day)
+            return compare_path(data["quarters"],day,values,review_day,review_statements(review_day,include))
         result=project(data["quarters"],day,values)
         if path=="/quarters/investment" and result["available"]:
             result=combine_investment(result,case,first,confirmed,simulate(case))
@@ -1203,14 +1205,14 @@ def interim_result(day, basis, rows):
         items.append(row)
     return dict(day=day.isoformat(), basis=basis, precision='day', timezone='Asia/Seoul', issuer='SK하이닉스', unit='백만원', scope='연결', rows=items)
 
-def ir_result(snapshot, day, quarter, metric, period):
-    """The IR desk uses historical filing dates, with acquisition time disclosed."""
+def interim_statements(snapshot, day):
+    """Reconcile a contiguous, publication-limited series for read-only comparisons."""
     if snapshot['day'] != day.isoformat() or snapshot['basis'] != 'published':
         raise ValueError('분기 조회 기준 불일치')
     rows = []
     for i, row in enumerate(snapshot['rows']):
-        if row['q'] != quarter:
-            continue
+        if row['q'] != f'2026Q{i + 1}' or i >= 3 or date.fromisoformat(row['published']) > day or (i and row['published'] <= rows[-1]['published']):
+            raise ValueError('중간 공시 순서 또는 기준일 불일치')
         cells = row['cells']
         item = dict(row, scope=snapshot['scope'], unit=snapshot['unit'], main='https://dart.fss.or.kr/dsaf001/main.do?rcpNo=' + row['receipt'])
         for key in ('sales', 'cost', 'sga', 'profit', 'inventory'):
@@ -1221,7 +1223,17 @@ def ir_result(snapshot, day, quarter, metric, period):
                 if item[key + '_gap']:
                     raise ValueError('당기 손익 누적 대조 실패')
         item['reconciliation'] = item['sales'] - item['cost'] - item['sga'] - item['profit']
+        item.update(prior_receipt=None, method='reported_3m')
+        for key in ('sales', 'cost', 'sga', 'profit', 'inventory'):
+            quarter_reference(item, key)
+            if key != 'inventory':
+                quarter_reference(item, key + '_ytd')
         rows.append(item)
+    return rows
+
+def ir_result(snapshot, day, quarter, metric, period):
+    """The IR desk uses historical filing dates, with acquisition time disclosed."""
+    rows = [r for r in interim_statements(snapshot, day) if r['q'] == quarter]
     result = quarter_evidence(rows, day, quarter, metric, period)
     if result:
         result.update(basis='published', collected=rows[0]['collected'])
@@ -1281,7 +1293,28 @@ def cash_anchor(rows, payments, day, anchor_q):
         raise ValueError('지급액 산식 불일치')
     return dict(available=True, day=day, anchor_q=anchor_q, actual=actual, mode='historical_cash_only', applied_to_projection=False)
 
-def cash_review(rows, payments, day, anchor_q, review_day, horizon):
+def review_statements(day, include_interim):
+    if type(include_interim) is not bool:
+        raise ValueError('추가 공시 사용 여부 확인 필요')
+    if not include_interim:
+        return []
+    return interim_statements(interim_view.view(day, 'published'), day)
+
+def review_payments(outcomes):
+    flows = []
+    for row in outcomes:
+        cell = row['cells']['outflow']
+        section = row['sections'][cell['section']]
+        if cell['section'] != 2 or cell['span'] != '누적' or cell['link'] != section['url'] + '#:~:text=' + quote(cell['raw'], safe='') or (not section['url'].startswith('https://dart.fss.or.kr/report/viewer.do?rcpNo=' + row['receipt'] + '&')):
+            raise ValueError('지급액 출처 확인 필요')
+        flows.append(dict(q=row['q'], receipt=row['receipt'], published=row['published'], cell=cell, source=section, link=cell['link']))
+    payments = derive_payments(outcomes, flows)
+    for row, actual in zip(outcomes, payments, strict=True):
+        if row['paid'] != actual['paid'] or row['paid_sources'] != [s['q'] for s in actual['sources']]:
+            raise ValueError('지급액 판본 대조 실패')
+    return payments
+
+def cash_review(rows, payments, day, anchor_q, review_day, horizon, outcomes=()):
     """Return only the reported payments for the original projection window."""
     if review_day < day or type(horizon) is not int or (not 1 <= horizon <= 4):
         raise ValueError('결과 확인일 또는 분기 수를 확인하세요.')
@@ -1289,17 +1322,27 @@ def cash_review(rows, payments, day, anchor_q, review_day, horizon):
     if not visible or visible[-1]['q'] != anchor_q:
         return dict(available=False)
     known = {r['q']: r for r in rows if r['published'] <= review_day.isoformat()}
+    if any((r['published'] > review_day.isoformat() or r['q'] in known for r in outcomes)):
+        raise ValueError('사후 지급 공시 범위 불일치')
+    extra = {r['q']: r for r in outcomes}
+    if len(extra) != len(outcomes):
+        raise ValueError('사후 지급 공시 중복')
+    combined = rows + list(outcomes)
+    payments = payments + review_payments(outcomes)
     result = []
     q = anchor_q
     for _ in range(horizon):
         q = next_quarter(q)
-        statement = known.get(q)
+        statement = known.get(q) or extra.get(q)
+        if q in extra and statement['published'] <= day.isoformat():
+            result.append(dict(q=q, status='already_reported', actual=None, published=statement['published']))
+            continue
         actual = None
         if statement:
             published = date.fromisoformat(statement['published'])
             if published <= day:
                 raise ValueError('지급 공시일 확인 필요')
-            match = cash_anchor(rows, payments, published, q)
+            match = cash_anchor(combined, payments, published, q)
             if match['available']:
                 actual = match['actual']
         result.append(dict(q=q, actual=actual, status='reported' if actual else 'unavailable'))
@@ -1407,18 +1450,33 @@ def broker_review(day, comparison, rows):
         result['reviews'].append(dict(id=report['id'], forecast=report, gaps=gaps, model_profit_bridge=factors))
     return result
 
-def compare_path(rows, day, steps, review_day):
+def compare_path(rows, day, steps, review_day, outcomes=()):
+    """Only the frozen series enters project(). Additional outcomes are review-only."""
+    if outcomes and any((r['q'] > '2025Q4' for r in rows)):
+        raise ValueError('모의 기준에 사후 공시가 포함되어 있습니다.')
     if review_day < day:
         raise ValueError('결과 확인일은 모의 기준일 이후로 지정하세요.')
     path = project(rows, day, steps)
     if not path['available']:
         return path
     known = {r['q']: r for r in rows if r['published'] <= review_day.isoformat()}
+    added = set()
+    for outcome in outcomes:
+        q = outcome['q']
+        if q in known or q not in ('2026Q1', '2026Q2', '2026Q3') or date.fromisoformat(outcome['published']) > review_day:
+            raise ValueError('사후 비교 공시 범위 불일치')
+        known[q] = outcome
+        added.add(q)
     matched = []
     for step in path['projection']:
         q = step['q']
         actual = known.get(q)
         row = dict(q=q, simulation=step['values'], timing=step['timing'], actual=None, difference=None, bridge=None, sources=[], status='unavailable')
+        if actual and actual['published'] <= day.isoformat() and (q in added):
+            row['status'] = 'already_reported'
+            row['published'] = actual['published']
+            matched.append(row)
+            continue
         if actual:
             if actual['published'] <= day.isoformat() or actual['reconciliation']:
                 raise ValueError('실적 공개 시점 또는 원문 확인 필요')

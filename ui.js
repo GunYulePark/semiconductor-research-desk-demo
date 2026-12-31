@@ -837,7 +837,7 @@ function rollingPanel(host){
       rollingSources(result,data.anchor_sources);
       rollingCash(result,day,data.anchor_q,cashCache);
       rollingInvestment(result,day,steps,data.projection[0].q,draft);
-      rollingReview(result,day,steps);
+      rollingReview(result,day,steps,data);
     }catch{if(id===ticket)add(result,'aside','계산 실패 · 엔진과 자료를 확인하세요.');}
   }
   horizon.onchange=calculatePath;
@@ -873,7 +873,7 @@ function cashLinks(box,r){
   }
   add(box,'small','금액으로 이동하지 않으면 열린 DART 절에서 괄호 안 숫자를 검색하세요.','muted');
 }
-async function showReviewedCash(area,result){
+async function showReviewedCash(area,result,include_interim){
   const host=add(area,'section','','cashReview');
   add(host,'h3','유형자산 취득 · 실제 지급액');
   add(host,'p','연결 현금흐름표 기준입니다. 개별 투자안과 범위가 달라 예측 오차를 계산하지 않습니다.','muted');
@@ -881,15 +881,19 @@ async function showReviewedCash(area,result){
   const {day,anchor_q,review_day}=result;
   const horizon=result.rows.length;
   try{
-    const data=await fetchData('/quarters/cash-review',{day,anchor_q,review_day,horizon});
+    const data=await fetchData('/quarters/cash-review',{day,anchor_q,review_day,horizon,include_interim});
     if(!host.isConnected)return;
     if(!data.available||data.day!==day||data.anchor_q!==anchor_q||data.review_day!==review_day||
-       data.rows.length!==horizon||data.rows.some((r,i)=>r.q!==result.rows[i].q||
+       data.rows.length!==horizon||data.rows.some((r,i)=>r.q!==result.rows[i].q||r.status!==result.rows[i].status||
        (r.actual&&(!result.rows[i].actual||r.actual.q!==r.q||r.actual.published>review_day)))){
       throw Error('지급 근거 기준 불일치');
     }
     body.replaceChildren();
-    for(const {q,actual} of data.rows){
+    for(const {q,actual,status} of data.rows){
+      if(status==='already_reported'){
+        add(body,'p',q+' · 모의 기준일에 이미 공시되어 비교 제외','muted');
+        continue;
+      }
       if(!actual){
         add(body,'p',q+' · 확인일 기준 지급액 미확인','muted');
         continue;
@@ -940,7 +944,7 @@ function rollingSources(parent,sources,caption="기준 공시 및 원문 셀"){
 }
 
 
-function rollingReview(parent,day,steps){
+function rollingReview(parent,day,steps,path){
   const box=add(parent,'details','');
   box.id='rollingReview';
   add(box,'summary','실제 결과와 사후 비교 · 증분 투자 제외');
@@ -950,28 +954,53 @@ function rollingReview(parent,day,steps){
   const input=add(label,'input','');
   input.type='date';input.min=day;input.value=day;input.style.width='155px';
   input.id='reviewDay';
+  let include=null;
+  if(path.projection.some(s=>/^2026Q[123]$/.test(s.q))){
+    const choice=add(box,'label','','line');
+    include=add(choice,'input','');
+    include.type='checkbox';
+    include.id='includeInterim';
+    include.style.width='auto';
+    choice.append('2026년 1~3분기 공시도 결과에 포함');
+    add(box,'p','모의 기준은 기존 20분기 표본을 유지합니다. 추가 공시 중 모의 기준일에 이미 공개된 분기는 비교에서 제외합니다. 잠정 발표 시점은 미확인입니다.','muted');
+  }
   let version=0;
   const area=add(box,'div','');
   area.id='reviewResults';
   input.oninput=()=>{version++;area.replaceChildren();};
+  if(include)include.onchange=input.oninput;
   button(line,'사후 비교 실행',async()=>{
     const call=++version,review_day=input.value;
     area.replaceChildren();
     if(!review_day||!input.validity.valid){add(area,'aside','모의 기준일보다 이른 날짜는 사용할 수 없습니다.');return;}
     try{
-      const result=await fetchData('/quarters/compare',{day,steps,review_day});
+      const include_interim=include?.checked===true;
+      const result=await fetchData('/quarters/compare',{day,steps,review_day,include_interim});
       if(call!==version||!box.isConnected)return;
       if(!result.available){add(area,'p','기준 실적을 확인할 수 없습니다.');return;}
+      if(result.day!==day||result.review_day!==review_day||result.anchor_q!==path.anchor_q||
+         result.rows.length!==path.projection.length||result.rows.some((r,i)=>r.q!==path.projection[i].q))throw Error();
       add(area,'h3','결과 확인일 '+review_day+' · 백만원');
+      if(include_interim)add(area,'p','2026년 공시일 기준 사후 재구성 · 실제 금액을 누르면 DART 해당 셀이 열립니다.','muted');
       for(const row of result.rows)releaseWarning(area,row,day);
       const body=predTable(area,['분기','항목','모의','실제','실제 − 모의']);
       for(const row of result.rows){
         if(!row.actual){
-          predRow(body,[row.q,'정기보고서 미확인','—','—','—']);
+          const reason=row.status==='already_reported'?row.published+' 기공개 · 비교 제외':
+            !include_interim&&/^2026Q[123]$/.test(row.q)?'추가 공시 미선택':'정기보고서 미확인';
+          predRow(body,[row.q,reason,'—','—','—']);
           continue;
         }
         for(const [field,name] of Object.entries({sales:'매출',cost:'매출원가',sga:'판관비',profit:'영업이익'})){
           const tr=predRow(body,[row.q,name,amount(row.simulation[field]),amount(row.actual[field]),amount(row.difference[field])]);
+          if(include_interim&&row.q.startsWith('2026')){
+            const ref=row.sources[0],cell=ref.cells[field];
+            if(ref.q!==row.q||ref.published<=day||ref.published>review_day||cell.span!=='3개월'||
+               cell.value!==row.actual[field]||cell.link!==quarterCellUrl(row.q,ref.sections[cell.section],cell))throw Error();
+            const td=tr.cells[3];
+            td.replaceChildren();
+            link(td,amount(row.actual[field]),cell.link).className='reviewActual';
+          }
           if(field==='profit')tr.className='total';
         }
         const detail=add(area,'details','','actualBridge');
@@ -987,8 +1016,8 @@ function rollingReview(parent,day,steps){
         }else add(detail,'p',bridge.reason);
         rollingSources(area,row.sources,row.q+' 실제 공시 및 원문 셀');
       }
-      showReviewedCash(area,result);
-    }catch{if(call===version)add(area,'aside','결과 비교 실패 · 기준일과 자료를 확인하세요.');}
+      showReviewedCash(area,result,include_interim);
+    }catch{if(call===version){area.replaceChildren();add(area,'aside','결과 비교 실패 · 기준일과 자료를 확인하세요.');}}
   });
 }
 

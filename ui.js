@@ -1332,14 +1332,17 @@ function noticeNote(entry,info){
   const detail=add(panel,'details','','noticeProof');
   add(detail,'summary','참가 대상과 예정 의제 · 공시 근거');
   const fields=info.fields;
-  for(const key of ['audience','purpose','format','sponsor','agenda','start','time','location','schedule','decision','posting','webpage','related']){
+  for(const key of ['start','location','audience','purpose','format','sponsor','agenda','decision','posting','webpage','schedule','related']){
     const f=fields[key];
-    add(detail,'div',f.label+' · '+f.row+'행 '+f.col+'번째 셀','muted');
-    add(detail,'p',f.raw);
+    const target=key==='purpose'?'Nomura@CES 2027':key==='agenda'?'TC본더 공급 확대':
+      key==='schedule'?'주요 일정':f.raw==='-'?f.label:f.raw;
+    const label=key==='agenda'&&f.raw.includes('HBM4/4e')?'의제 · HBM4/4e 및 장비 공급 계획':key==='schedule'?'도시별 일정':f.label;
+    const cell=f.raw==='-'?f.col-1:f.col;
+    if(!f.raw.includes(target)&&target!==f.label)continue;
+    link(add(detail,'div',''),label+' · '+f.row+'행 '+cell+'번째 셀',dartPosition(info.url,target));
   }
   add(detail,'p','안내문에 IR 자료 게재일과 링크가 없습니다. 자료 공개 여부는 별도 확인이 필요합니다.');
-  link(detail,'DART 본문 · '+info.receipt,info.url);
-  add(detail,'p',info.coordinate_basis+' · 공백 정리','muted');
+  add(detail,'p','DART '+info.receipt+' · '+info.coordinate_basis,'muted');
   add(detail,'div','한국 시각 · 공개 '+stamp(obs.published)+' · 목록 확보 '+stamp(obs.listing_collected)+' · 본문 확보 '+stamp(obs.collected),'muted');
   add(detail,'div','본문 SHA-256 '+info.digest,'muted');
 }
@@ -1381,9 +1384,12 @@ function displayPublic(data,impact,day,bar,left,right){
     noticeNote(entry,item.ir_notice);
     if(item.version){
       const d=add(entry,'details','');
-      add(d,'summary','첫 열람 구간과 수집 근거');
-      add(d,'p',item.excerpt+'…');
-      link(d,'본문 '+item.version,item.url);
+      const targeted=item.capex?.verified||item.ir_notice?.verified;
+      add(d,'summary',targeted?'수집 판본 '+item.version:'첫 열람 구간과 수집 근거');
+      if(!targeted){
+        add(d,'p',item.excerpt+'…');
+        link(d,'본문 '+item.version,item.url);
+      }
       add(d,'div','수집 '+collectionStamp(item.collected)+' · SHA-256 '+item.digest,'muted');
     }else add(entry,'p','본문 미수집 · 다음 실행 재시도');
   }
@@ -1750,6 +1756,14 @@ async function loadBrief(){
         }
         if(contractLinks(card,i,i.quote,i.source+' · '+i.published))continue;
         if(industryLinks(card,i))continue;
+        if(i.locator==='표 1 · 항목 1, 6'&&i.title==='한미반도체 · 기업설명회'&&
+            i.quote.includes(i.when)&&i.quote.includes('TC본더 공급 확대')){
+          add(card,'div',i.source+' · '+i.published,'muted');
+          const links=add(card,'div','','line meetingLinks');
+          link(links,'개최 예정일 · 표 1 첫 행',dartPosition(i.url,i.when));
+          link(links,'TC본더 공급 계획 · 표 1 7행',dartPosition(i.url,'TC본더 공급 확대'));
+          continue;
+        }
         const url=i.url==='https://news.skhynix.co.kr/3q-2024-business-results/'?
           i.url+'#:~:text='+encodeURIComponent(i.quote):i.url;
         link(card,i.source+' · '+i.published,url);

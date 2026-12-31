@@ -309,6 +309,12 @@ function showPreliminary(result,q,history,reason){
     return;
   }
   const c=r.cell,metric={매출:'매출액',영업이익:'영업이익'}[q.metric];
+  const expected='https://dart.fss.or.kr/report/viewer.do?rcpNo='+r.receipt+'&dcmNo='+r.version+
+    '&eleId=0&offset=0&length=0&dtd=HTML#:~:text='+encodeURIComponent(c.raw);
+  if(!/^\d{14}$/.test(r.receipt)||!/^\d+$/.test(r.version)||c.link!==expected||
+     history[0]?.source!==r.issuer||history[0].kind!=='DART 연결 잠정 실적'||
+     history[0].detail!==r.q+' '+metric+' · 표 '+c.table+' 행 '+c.row+' 열 '+c.col||
+     q.scope!=='연결'||q.preferred!=='3개월'||q.unsupported||q.forecast_only)throw Error();
   if(!metric||c.label!==metric||r.issuer!=='SK하이닉스'||r.scope!=='연결'||r.unit!=='백만원'||
      r.basis!=='published'||r.published>$('day').value||history.length!==1||
      history[0].url!==c.link||history[0].published!==r.published||

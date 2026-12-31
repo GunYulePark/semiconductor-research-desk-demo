@@ -1017,11 +1017,14 @@ def payment_answer(req, q, request):
 def preliminary_answer(req, q):
     """Restrict explicit 2026 provisional requests to one reviewed three-month cell."""
     compact = re.sub('\\s+', '', req.text.lower())
-    args = quarter_request(q, re.sub('잠정치?', '', req.text), req.day)
+    text = re.sub('잠정\\s*(?:치|실적(?:\\s*중)?)?', ' ', req.text)
+    text = re.sub('공정\\s*공시', '공시', text)
+    text = re.sub('(?:이|가)?\\s*(?:얼마였죠|나왔나요|알려줘|알려\\s*주시겠어요)\\s*[?？.]*\\s*$', '', text)
+    args = quarter_request(q, text, req.day)
     state = 'unreviewed'
     ref = None
     error = None
-    if q['ambiguous'] or compact.count('잠정') != 1 or re.search('비교|확정|정기보고서|차이', compact) or ('매출' in compact and '영업이익' in compact) or (not re.search('[1-4]분기|q[1-4]|[1-4]q|(?:이번|직전|지난)분기', compact)):
+    if q['ambiguous'] or compact.count('잠정') != 1 or re.search('비교|확정|정기보고서|차이|말고|아닌|제외|아니라', compact) or ('연결' in compact and '별도' in compact) or ('매출' in compact and '영업이익' in compact) or (not re.search('[1-4]분기|q[1-4]|[1-4]q|(?:이번|직전|지난)분기', compact)):
         state = 'ambiguous'
     elif args and args[0] in ('2026Q1', '2026Q2', '2026Q3') and (args[1] in ('매출', '영업이익')) and (args[2] == '3개월') and (not re.search('누적|누계', compact)):
         try:
@@ -1032,12 +1035,12 @@ def preliminary_answer(req, q):
             row = next((r for r in snapshot['rows'] if r['q'] == args[0]), None)
             if row:
                 key = 'sales' if args[1] == '매출' else 'profit'
-                ref = {k: row[k] for k in ('issuer', 'q', 'published', 'ready', 'receipt', 'sha256', 'unit', 'scope')}
+                ref = {k: row[k] for k in ('issuer', 'q', 'published', 'ready', 'receipt', 'version', 'sha256', 'unit', 'scope')}
                 ref.update(cell=row['cells'][key], basis='published')
                 state = 'verified'
             else:
                 state = 'before'
-        except (ValueError, KeyError, TypeError, IndexError, OSError):
+        except (ValueError, KeyError, TypeError, IndexError, OSError, AttributeError):
             state = 'error'
             error = '잠정 공시 원문 재검수 필요'
     prompts = {'ambiguous': ('분기와 지표 확인', '어느 분기의 잠정 매출 또는 영업이익을 확인할까요?', '분기와 지표를 하나씩 지정하고 정기보고서와 잠정 공시를 구분해 주세요.'), 'unreviewed': ('검수 범위 확인', 'SK하이닉스의 연결 기준 당분기 매출 또는 영업이익인가요?', '검수한 잠정 실적 범위 밖입니다. 다른 공시 금액으로 대체하지 않습니다.'), 'before': ('공개 전 잠정 실적', '기준일을 바꾸거나 이전 분기의 실적을 확인할까요?', '조회 기준일 말까지 해당 분기의 잠정 공시가 공개되지 않았습니다.'), 'error': ('원문 판본 확인', '공시 원문 판본을 다시 확인할까요?', error), 'verified': ('잠정치의 변동 가능성', '잠정 실적에 반영한 추정 항목 중 결산 과정에서 조정될 수 있는 부분은 무엇인가요?', '연결 잠정 실적입니다. 정기보고서의 금액과 다를 수 있습니다.')}
@@ -1303,7 +1306,7 @@ def preliminary_result(day, basis, releases, regular):
         ready = max(stamps)
         if basis == 'collected' and ready.date() > day:
             continue
-        if i > 3 or q != f'2026Q{i}' or item['end'] != ('2026-03-31', '2026-06-30', '2026-09-30')[i - 1] or (item['start'] != ('2026-01-01', '2026-04-01', '2026-07-01')[i - 1]) or (item['end'] >= item['published']) or (min(stamps).date() < published) or any((item[k] != regular[k] for k in ('scope', 'unit', 'issuer'))) or (not item['receipt'].startswith(published.strftime('%Y%m%d'))) or (not item['url'].startswith('https://dart.fss.or.kr/report/viewer.do?rcpNo=' + item['receipt'] + '&')):
+        if i > 3 or q != f'2026Q{i}' or item['end'] != ('2026-03-31', '2026-06-30', '2026-09-30')[i - 1] or (item['start'] != ('2026-01-01', '2026-04-01', '2026-07-01')[i - 1]) or (item['end'] >= item['published']) or (min(stamps).date() < published) or any((item[k] != regular[k] for k in ('scope', 'unit', 'issuer'))) or (not item['receipt'].startswith(published.strftime('%Y%m%d'))) or (item['url'] != 'https://dart.fss.or.kr/report/viewer.do?rcpNo=' + item['receipt'] + '&dcmNo=' + item['version'] + '&eleId=0&offset=0&length=0&dtd=HTML'):
             raise ValueError('잠정 공시 분기·공개일·접수번호 확인 필요')
         report = reports.get(q)
         filed = None
@@ -1314,7 +1317,9 @@ def preliminary_result(day, basis, releases, regular):
             filed.update(cells={}, difference={})
         for key in ('sales', 'profit'):
             cell = item['cells'][key]
-            if cell['raw'] != f"{cell['value']:,}" or cell['link'] != item['url'] + '#:~:text=' + quote(cell['raw']):
+            position = (cell['label'], cell['table'], cell['row'], cell['col'])
+            expected = ('매출액', 2, 5, 3) if key == 'sales' else ('영업이익', 2, 7, 3)
+            if position != expected or cell['raw'] != f"{cell['value']:,}" or cell['link'] != item['url'] + '#:~:text=' + quote(cell['raw']):
                 raise ValueError('잠정 실적 원문 불일치')
             if report:
                 actual = report['cells'][key]

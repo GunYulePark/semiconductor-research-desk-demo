@@ -1378,6 +1378,38 @@ function inputTarget(kind,slug){
 function inputHref(kind,label){
   return inputTarget(kind,inputAnchors[kind==='kyobo'?'ds':kind][label]);
 }
+function changedAssumptions(parent,data){
+  const {base,changed,previous,ds}=data;
+  const rows=data.bridge.filter(row=>row.shift!==undefined&&Number(row.shift)!==0);
+  if(!rows.length)return;
+  const box=add(parent,'div','','changedAssumptions');
+  add(box,'h3','변경한 가정 · 모의 입력');
+  add(box,'p','원문은 기준값의 근거입니다. 조정 폭은 사용자가 입력한 가정입니다.','muted');
+  const fmt=value=>Number(value).toLocaleString('ko-KR',{maximumFractionDigits:4});
+  for(const {key,shift} of rows){
+    const row=add(box,'div','','shiftRow');
+    row.dataset.field=key;
+    const [product,axis]=key.split('_');
+    const isCost=key==='cost_pp',isSga=key==='sga_delta';
+    const unit=isSga?' 십억원':'%';
+    const value=model=>isCost?model.rate:isSga?model.values['판관비']:model.factors[product.toUpperCase()][axis];
+    const delta=(Number(shift)>0?'+':'')+fmt(shift)+(isSga?unit:'%p');
+    add(row,'strong',fields[key]+'　'+fmt(value(base))+unit+' → '+fmt(value(changed))+unit+' ('+delta+')');
+    const source=add(row,'div','','muted');
+    if(isCost||isSga){
+      add(source,'span','2분기 연결 실적 유지 · ');
+      const cell=label=>link(source,label,dartPosition(previous[label].url,previous[label].raw));
+      if(isCost){
+        cell('매출원가');
+        add(source,'span',' ÷ ');
+        cell('매출');
+      }else cell('판관비');
+    }else{
+      const label=product.toUpperCase()+(axis==='p'?' ASP':' 출하');
+      link(source,ds.broker+' · 3분기 전기 대비 '+label,inputHref('ds',label));
+    }
+  }
+}
 function setupModel(){
   simulation.replaceChildren();
   modelSelection=['ds','DRAM ASP'];
@@ -1435,6 +1467,7 @@ async function runScenario(){
       add(tr,'td',name);
       for(const x of [v,changed.values[name],delta[name]])add(tr,'td',amount(x));
     }
+    changedAssumptions(result,data);
     const effects=add(result,'details','','effects');
     add(effects,'summary','매출·영업이익 변동 요인');
     add(effects,'p','한 번에 한 가정만 변경한 효과와 동시 변경에 따른 추가 효과를 분리합니다. 기준 모형 대비 차이입니다.');

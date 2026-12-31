@@ -2601,6 +2601,46 @@ function predSources(rows){
     for(const s of r.sections)add(item,'p',s.collected+' · SHA-256 '+s.sha256,'muted');
   }
 }
+function checkedScores(samples,scores){
+  if(!samples.length||!scores)return false;
+  for(const metric of ['mae','rmse']){
+    const values=['base','extra'].map(model=>{
+      const total=samples.reduce((acc,s)=>{
+        const error=s[model]-s.actual;
+        return acc+(metric==='mae'?Math.abs(error):error**2);
+      },0);
+      return metric==='mae'?total/samples.length:Math.sqrt(total/samples.length);
+    });
+    values.push(values[0]-values[1]);
+    for(const [i,key] of ['base','extra','gain'].entries()){
+      const stored=scores[key]?.[metric],computed=values[i];
+      if(!Number.isFinite(stored)||!Number.isFinite(computed)||Math.sign(stored)!==Math.sign(computed)||
+         Math.abs(stored-computed)>Math.max(1e-9,Math.abs(computed)*1e-12))return false;
+    }
+  }
+  return true;
+}
+function predictionScoreProof(tests,key,label,metric,scores,table){
+  const box=$('detailBody'),rmse=metric==='rmse';
+  box.replaceChildren();
+  $('detailHeading').textContent=label+' · '+metric.toUpperCase()+' 검산';
+  add(box,'p',tests[0].q+' – '+tests.at(-1).q+' · '+tests.length+'개 분기 · 단위 백만 원');
+  add(box,'p',rmse?'각 열의 절대오차를 제곱한 뒤 평균의 제곱근을 구합니다.':'각 열의 절대오차 합계를 분기 수로 나눕니다.');
+  add(box,'strong','제외 '+predNumber(scores.base[metric])+' − 포함 '+predNumber(scores.extra[metric])+' ≈ '+predNumber(scores.gain[metric]));
+  add(box,'p','표시값만 반올림했습니다. 분기를 누르면 해당 추정의 입력과 실제 공시를 확인할 수 있습니다.','muted');
+  const body=predTable(box,['대상','제외 절대오차','포함 절대오차','실제 공시일']);
+  for(const [i,test] of tests.entries()){
+    const v=test[key];
+    const row=predRow(body,['',Math.abs(v.base-v.actual),Math.abs(v.extra-v.actual),test.published]);
+    const target=table.rows[i*2+Number(key==='profit')].querySelector('.predictionEffect');
+    const action=button(row.cells[0],test.q,()=>{
+      $('sourceDialog').close();
+      target.click();
+    });
+    action.className='priceAction scoreQuarter';
+  }
+  $('sourceDialog').showModal();
+}
 async function loadPrediction(start='',end=''){
   const ticket=++predictionTicket,day=$('day').value,box=predictionBox;
   box.replaceChildren();
@@ -2613,6 +2653,12 @@ async function loadPrediction(start='',end=''){
     button(head,'2025년 4분기까지 조회',()=>asOf('2026-03-17'));
     add(box,'p','SK하이닉스 · DART 최초 정기보고서 기준 · 단위 백만 원 · 내부 모형의 과거 시점 재현');
     const {tests,metrics,history}=data;
+    const eligible=history.slice(8).filter(r=>(!start||r.q>=start)&&(!end||r.q<=end));
+    if(history.some((r,i)=>r.published>day||r.q!==String(2021+Math.floor(i/4))+'Q'+(i%4+1))||
+       eligible.length!==tests.length||eligible.some((r,i)=>tests[i].q!==r.q)){
+      add(box,'aside','분기 표본 또는 공개 시점이 일치하지 않아 전체 평가를 보류합니다.');
+      return;
+    }
     if(!tests.length){
       add(box,'section','공개된 학습·평가 표본이 부족합니다.');
       predSources(history);
@@ -2638,14 +2684,23 @@ async function loadPrediction(start='',end=''){
     const scores=predTable(card,['다음 분기','오차','재고 제외','재고 포함','차이 (제외 − 포함)','판정']);
     const pairs=[['sales','매출'],['profit','영업이익']];
     for(const [key,label] of pairs){
-      const s=metrics[key];
+      const s=metrics?.[key];
+      if(!checkedScores(tests.map(t=>t[key]),s)){
+        card.textContent='분기별 오차와 요약 수치가 일치하지 않아 전체 평가를 보류합니다.';
+        break;
+      }
       for(const metric of ['mae','rmse']){
         const gain=s.gain[metric];
         const row=predRow(scores,[label,metric.toUpperCase(),s.base[metric],s.extra[metric],gain,gain>0?'개선':gain<0?'악화':'동일']);
+        const cell=row.cells[4];
+        cell.replaceChildren();
+        const check=button(cell,predNumber(gain),()=>predictionScoreProof(tests,key,label,metric,s,table));
+        check.className='priceAction scoreProof';
+        check.setAttribute('aria-label',label+' '+metric.toUpperCase()+' 차이 '+predNumber(gain)+' 검산');
         row.lastChild.className=gain>0?'better':gain<0?'worse':'';
       }
     }
-    add(card,'p','MAE는 절대오차 평균, RMSE는 제곱오차 평균의 제곱근입니다. 표시값만 반올림했습니다.','muted');
+    add(card,'p','차이를 누르면 분기별 오차를 볼 수 있습니다. MAE는 절대오차 평균, RMSE는 제곱오차 평균의 제곱근입니다. 표시값만 반올림했습니다.','muted');
     const method=add(card,'details','');
     add(method,'summary','학습 시점과 계산식');
     add(method,'p','전 분기 보고서 접수일 종료 시점에 다음 분기를 추정합니다. 대상 분기가 이미 진행 중일 수 있습니다. 잠정 발표, 사후 정정과 당시의 증권사 전망은 입력하지 않습니다.');

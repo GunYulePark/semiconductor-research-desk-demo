@@ -2640,12 +2640,49 @@ async function loadSectors(){
   let ticket=0;
   const hybrid=$('hybridSearch');
   if(hybrid)hybrid.onchange=search;
+  function showHistorical(item,day,chosen){
+    const e=item.evidence, refs=quarterRefs(e), gap=e.gap_check;
+    const calc=e.method==='annual_less_q3_ytd', fmt=n=>n.toLocaleString('en-US');
+    const diff=pair=>pair[0].cell.value-pair[1].cell.value;
+    if(!/^202[1-5]Q[1-4]$/.test(e.q)||e.scope!=='연결'||e.issuer!=='SK하이닉스'||
+       (chosen&&chosen!==e.issuer)||item.issuer!==e.issuer||item.unit!=='백만원'||e.unit!==item.unit||
+       item.title!==[e.q,e.metric,e.period].join(' ')||item.published!==e.published||e.published>day||
+       item.basis!=='published'||item.automatic_use!==false||item.available!==item.collected.slice(0,10)||
+       !Number.isSafeInteger(e.value)||e.sources[0].published!==e.published||
+       calc!==(e.q.endsWith('Q4')&&e.period==='3개월')||
+       (calc?(e.sources.length!==2||gap||e.value!==diff(e.sources)||item.url):
+         (e.method!=='reported'||e.sources.length!==1||e.value!==e.sources[0].cell.value||item.url!==refs[0].url))||
+       (gap&&(gap.sources.length!==2||e.period!=='3개월'||gap.value!==diff(gap.sources)||gap.gap!==e.value-gap.value)))throw Error();
+    for(const [i,{ref:r,url}] of refs.entries()){
+      const c=r.cell, prev=i>0&&i===refs.length-1;
+      if(r.q!==(prev?e.q.slice(0,5)+(Number(e.q[5])-1):e.q)||r.published>e.published||
+         !/^\d{14}$/.test(r.receipt)||r.receipt.slice(0,8)!==r.published.replaceAll('-','')||
+         !r.section.url.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+r.receipt+'&dcmNo=')||
+         !/^[a-f0-9]{64}$/.test(r.section.sha256)||url!==c.link||c.span!==(calc||i?'누적':e.period)||
+         !Number.isSafeInteger(c.value)||c.raw!==(c.value<0?'('+fmt(-c.value)+')':fmt(c.value)))throw Error();
+    }
+    status.textContent='검수 공시 · 아래 금액 링크에서 DART 원문 셀을 확인하세요.';
+    const card=add(rows,'div','','lookupItem filingCell');
+    add(card,'strong',item.issuer+' · '+item.kind);
+    add(card,'div',item.title+(calc?' · 연간 − 3분기 누적':' · 직접 기재'));
+    if(calc)add(card,'b',fmt(e.value)+' 백만원 · 계산값');
+    for(const [i,{ref:r,role,url}] of refs.entries()){
+      if(gap&&i===1)add(card,'aside','누적 차감값 '+fmt(gap.value)+' 백만원 · 공시액과의 차이 '+fmt(gap.gap)+' 백만원 · 원인 미확인, 공시액 유지');
+      const c=r.cell, line=add(card,'div','');
+      link(line,role+' · '+r.q+' '+c.span+' · '+c.raw+' 백만원',url);
+      const proof=add(line,'details','');
+      add(proof,'summary',r.published+' 공개 · 표 '+c.table+' · '+c.row+'행 '+c.col+'열');
+      add(proof,'p',r.section.section+' · '+c.label+' · 접수 '+r.receipt+' · 원문 SHA-256 '+r.section.sha256,'muted');
+    }
+    if(calc||gap)add(card,'p',(gap?gap.sources:e.sources).map(r=>'('+fmt(r.cell.value)+')').join(' − ')+' = '+fmt(gap?gap.value:e.value)+' 백만원');
+    add(card,'p','공시일 기준 사후 재구성 · 원문 확보 '+collectionStamp(item.collected),'muted');
+  }
   function showFiling(result,day,chosen){
     const reasons={
       issuer_mismatch:'선택한 발행처와 공시 회사가 다릅니다.',
       clarify:'한 분기와 지표 하나를 지정하고 잠정 공시와 정기보고서를 구분하세요.',
-      unsupported:'검수 범위 밖입니다. 예시 · 2026Q1 잠정 매출, 2026Q2 반기보고서 영업이익',
-      document_mismatch:'2분기는 반기보고서, 1·3분기는 분기보고서를 선택하세요.',
+      unsupported:'검수 범위 밖입니다. 예시 · 2026Q1 잠정 매출, 2023년 사업보고서 영업이익',
+      document_mismatch:'2분기는 반기보고서, 4분기는 사업보고서, 1·3분기는 분기보고서를 선택하세요.',
       not_visible:'기준일까지 공개된 해당 공시 셀이 없습니다.'
     };
     if(result.status!=='verified'){
@@ -2655,6 +2692,7 @@ async function loadSectors(){
     }
     if(result.items.length!==1)throw Error();
     const item=result.items[0],cell=item.cell,q=item.title.split(' ')[0];
+    if(item.evidence)return showHistorical(item,day,chosen);
     const source=item.url.split('#')[0],published=item.published;
     if(item.issuer!=='SK하이닉스'||(chosen&&chosen!==item.issuer)||!/^2026Q[123]$/.test(q)||
        !/^\d{14}$/.test(item.receipt)||item.receipt.slice(0,8)!==published.replaceAll('-','')||published>day||

@@ -840,7 +840,7 @@ def quarter_evidence(rows, day, quarter, metric, period):
         raise ValueError('분기 금액 불일치')
     return dict(issuer='SK하이닉스', scope='연결', unit='백만원', metric=metric, q=quarter, period=period, value=value, method='annual_less_q3_ytd' if derived else 'reported', published=current['published'], sources=refs, gap_check=gap_check)
 
-def quarter_request(q, text, day):
+def quarter_request(q, text, day, *, allow_indexed=False):
     """Restrict the extra index to one explicit consolidated actuals request."""
     metric = q['metric']
     if metric not in ('매출', '매출원가', '판관비', '영업이익', '재고') or q['scope'] != '연결' or any((q.get(k) for k in ('unsupported', 'conflict', 'ambiguous', 'forecast_only', 'product', 'product_detail', 'inventory_unmatched'))) or (q['owner'] == '고객사') or (q['unit'] == '수량'):
@@ -873,7 +873,7 @@ def quarter_request(q, text, day):
             year, n = (year - 1, 4)
     quarter = f'{year}Q{n}'
     end = f'{year}-' + ('03-31', '06-30', '09-30', '12-31')[n - 1]
-    if q['end'] != end or quarter in ('2024Q2', '2024Q3'):
+    if q['end'] != end or (not allow_indexed and quarter in ('2024Q2', '2024Q3')):
         return None
     tail = s[match.end():]
     if metric == '재고' and match[0].endswith('분기') and tail.startswith('말'):
@@ -1239,8 +1239,8 @@ def collected_at(value):
         raise ValueError('원문 확보 시간대 누락')
     return instant.astimezone(KST)
 
-def target(q, section, cell):
-    raw = quote(cell['raw'], safe='')
+def target(q, section, cell, *, safe=''):
+    raw = quote(cell['raw'], safe=safe)
     prefix = raw + '-,' if q.endswith('Q1') and cell['col'] == 3 and (cell['span'] == '누적') else ''
     return section['url'] + '#:~:text=' + prefix + raw
 
@@ -1336,30 +1336,39 @@ def preliminary_result(day, basis, releases, regular):
 
 def filing_search(day, text, issuer, issuers):
     compact = re.sub('\\s+', '', text.lower())
-    if not re.search('잠정|정기보고서|분기보고서|반기보고서', compact):
+    if not re.search('잠정|정기보고서|분기보고서|반기보고서|사업보고서', compact):
         return None
-    if not re.search('2026|26년|26q[1-4]|[1-4]q26', compact):
+    if not re.search('202[1-6]|2[1-6]년|2[1-6]q[1-4]|[1-4]q2[1-6]', compact):
         return None
 
     def result(status, items=None):
         return dict(mode='filing_cell', status=status, items=items or [], issuers=issuers)
     if issuer and issuer != 'SK하이닉스':
         return result('issuer_mismatch')
-    qualifiers = re.findall('잠정(?:치|실적)?|정기보고서|분기보고서|반기보고서', compact)
+    qualifiers = re.findall('잠정(?:치|실적)?|정기보고서|분기보고서|반기보고서|사업보고서', compact)
     if len(qualifiers) != 1 or re.search('말고|제외|아닌|비교|확정|차이|전망|추정', compact):
         return result('clarify')
     provisional = qualifiers[0].startswith('잠정')
-    cleaned = re.sub('잠정\\s*(?:치|실적(?:\\s*중)?)?|(?:정기|분기|반기)\\s*보고서', ' ', text)
+    cleaned = re.sub('잠정\\s*(?:치|실적(?:\\s*중)?)?|(?:정기|분기|반기|사업)\\s*보고서', ' ', text)
     cleaned = re.sub('공정\\s*공시', '공시', cleaned)
+    implicit = {'사업보고서': 'Q4', '반기보고서': 'Q2'}.get(qualifiers[0])
+    if implicit and (not re.search('분기|[1-4]q|q[1-4]', compact)):
+        if '3개월' in compact:
+            return result('clarify')
+        cleaned = re.sub('(?<!\\d)((?:20)?2[1-6])\\s*년?(?!\\d)', '\\1' + implicit + ' ', cleaned.replace('연간', '') if implicit == 'Q4' else cleaned)
+        if '재고' not in cleaned and (not re.search('누적|누계', compact)):
+            cleaned += ' 누적'
     intent = interpret(cleaned, day, '연결')
-    args = quarter_request(intent, cleaned, day)
-    if not args or args[0] not in ('2026Q1', '2026Q2', '2026Q3'):
+    args = quarter_request(intent, cleaned, day, allow_indexed=True)
+    if not args or not re.fullmatch('202[1-5]Q[1-4]|2026Q[1-3]', args[0]):
         return result('unsupported')
     q, metric, span = args
-    if qualifiers[0] == '반기보고서' and q != '2026Q2' or (qualifiers[0] == '분기보고서' and q == '2026Q2'):
+    kind = {'2': '반기보고서', '4': '사업보고서'}.get(q[-1], '분기보고서')
+    if not provisional and qualifiers[0] not in ('정기보고서', kind):
         return result('document_mismatch')
+    evidence = None
     if provisional:
-        if metric not in ('매출', '영업이익') or span != '3개월' or re.search('누계|누적', compact):
+        if not q.startswith('2026') or metric not in ('매출', '영업이익') or span != '3개월' or re.search('누계|누적', compact):
             return result('unsupported')
         snapshot = preliminary_result(day, 'published', preliminary.reviewed(), interim_result(day, 'published', []))
         row = next((r for r in snapshot['rows'] if r['q'] == q), None)
@@ -1368,6 +1377,17 @@ def filing_search(day, text, issuer, issuers):
         cell = row['cells']['sales' if metric == '매출' else 'profit']
         digest, ready = (row['sha256'], row['ready'])
         kind = '잠정 공시'
+    elif not q.startswith('2026'):
+        evidence = quarter_evidence(quarter_costs.history(day), day, *args)
+        if not evidence:
+            return result('not_visible')
+        refs = evidence['sources'] + (evidence['gap_check'] or {}).get('sources', [])
+        for ref in refs:
+            ref['cell']['link'] = target(ref['q'], ref['section'], ref['cell'], safe='()')
+        ready = max((collected_at(ref['section']['collected']) for ref in refs)).isoformat()
+        row = refs[0]
+        cell = row['cell']
+        digest = row['section']['sha256']
     else:
         report = interim_view.ir_result(interim_view.view(day, 'published'), day, *args)
         if not report:
@@ -1377,8 +1397,13 @@ def filing_search(day, text, issuer, issuers):
         if cell['link'] != target(q, row['section'], cell):
             raise ValueError('정기 공시 원문 위치 불일치')
         digest, ready = (row['section']['sha256'], report['collected'])
-        kind = '반기보고서' if q == '2026Q2' else '분기보고서'
     item = dict(key='cell-' + row['receipt'] + '-' + metric + '-' + span, issuer='SK하이닉스', kind='DART 연결 · ' + kind, title=q + ' ' + metric + ' ' + span, excerpt='', cell=cell, receipt=row['receipt'], url=cell['link'], unit='백만원', locator=f"표 {cell['table']} · {cell['row']}행 {cell['col']}열", published=row['published'], available=ready[:10], collected=ready, basis='published', digest=digest, digest_scope='원문', warning='잠정치 · 결산 시 변경 가능' if provisional else '', matches=[q, metric, kind], cautions=[], automatic_use=False)
+    if evidence:
+        item['evidence'] = evidence
+        if evidence['method'] == 'annual_less_q3_ytd':
+            for field in ('cell', 'url', 'locator', 'digest', 'digest_scope', 'receipt'):
+                del item[field]
+            item['warning'] = '4분기 계산값 · 연간 누적에서 3분기 누적 차감'
     return result('verified', [item])
 
 preliminary=NS(reviewed=lambda:data['preliminary'])

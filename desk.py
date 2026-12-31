@@ -272,9 +272,16 @@ def period_tags(text):
 
 
 def topic_scope(docs,text):
-    """Keep concrete contact, usage and segment requests tied to the same record."""
+    """Require specific supporting fields in one reviewed record."""
     q=compact(text)
-    phone=bool(re.search(r"전화번호|연락번호|전화문의|직통번호|phonenumber",q))
+    phone=bool(re.search(r"(?:전화|연락|직통|내선|사무실|대표전화|담당자)번호|전화문의|"
+                         r"(?:사무실|대표|문의|담당자)전화|phonenumber|officephone",q))
+    incident=r"(?:안전사고|산업재해|산재(?=발생|건수|율|통계)|중대재해|인명사고|작업장사고|workplaceaccident)"
+    safety=re.search(incident,q)
+    if safety:
+        incident=r"(?:산업재해|산재)" if safety[0] in ("산업재해","산재") else re.escape(safety[0])
+    counts=safety and re.search(r"건수|몇건|횟수|몇회|발생수|사고수|사례수",q)
+    monthly=safety and re.search(r"월별|매월|월간|달마다",q)
     email=bool(re.search(r"이메일|메일주소|e-?mail",q))
     contact=phone or email or re.search(r"연락처|문의처|contactdetails",q)
     usage=re.search(r"소비량|사용량|소모량|취수량|배출량|consumption",q)
@@ -290,7 +297,7 @@ def topic_scope(docs,text):
         if not segments:
             segments=[re.escape(s) for s in re.findall(r"([a-z0-9가-힣]{2,})\s*(?:부문|사업부)",text.casefold())
                       if s not in ("전체","전사","모든","각각","주요")]
-    if not (contact or usage or segments):
+    if not (contact or safety or usage or segments):
         return docs
     companies=[p for p in COMPANIES.values() if re.search(p,q)]
     metric_query=q.replace("영업익","영업이익").replace("평균판매단가","평균판매가격")
@@ -299,8 +306,18 @@ def topic_scope(docs,text):
         body=compact(row["title"]+" "+row["excerpt"])
         if companies and not any(re.search(p,compact(row["issuer"])+body) for p in companies):
             return False
+        if safety:
+            if not re.search(incident,body):
+                return False
+            if counts and not re.search(incident+r"(?:는|가|의)?(?:발생)?(?:건수|횟수)?[:=]?(?:총)?"
+                                        r"(?:\d+(?:건|회)|없음|발생하지않)",body):
+                return False
+            if monthly and not re.search(r"월별|매월|월간|달마다",body):
+                return False
         if contact:
-            number=re.search(r"\d{2,4}[-.)]\d{3,4}-\d{4}",body)
+            number=re.search(r"(?<!\d)0\d{1,3}[-.)]\s*\d{3,4}-\d{4}(?!\d)",row["excerpt"])
+            if number and not re.search(r"문의|연락|전화|직통|사무실|담당자|대표번호|tel|phone",body):
+                number=None
             address=re.search(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}",body)
             if (phone and not number) or (email and not address) or not (number or address):
                 return False

@@ -61,10 +61,17 @@ for(const metric of ['매출','영업이익','매출원가','판관비']){
 }
 add($('guidedMetric'),'option','자사 재고 금액');
 for(const period of ['3개월','누적'])add($('guidedMetric'),'option','유형자산 취득 지급액 '+period);
+const preliminaryOptions=['잠정 매출','잠정 영업이익'].map(name=>add($('guidedMetric'),'option',name));
 function updateGuided(){
+  const allowed=/^2026Q[123]$/.test($('guidedQuarter').value);
+  for(const option of preliminaryOptions){
+    if(!allowed&&option.selected)$('guidedMetric').value='';
+    option.hidden=option.disabled=!allowed;
+  }
   $('applyGuided').disabled=!($('guidedQuarter').value&&$('guidedMetric').value&&$('day').value);
 }
 for(const id of ['guidedQuarter','guidedMetric','day'])$(id).addEventListener('input',updateGuided);
+updateGuided();
 $('applyGuided').onclick=()=>{
   const previous={...snapshot(),entry:historyItems[current]};
   $('memo').value='SK하이닉스 '+$('guidedQuarter').value+' 연결 '+$('guidedMetric').value;
@@ -292,7 +299,33 @@ function showPayment(result){
     add(proof,'small','원문 확보 '+collectionStamp(r.section.collected)+' · SHA-256 '+r.section.sha256);
   }
 }
-function render({intent:q,payment_evidence:payment,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
+function showPreliminary(result,q,history,reason){
+  const r=result.source;
+  if(result.state!=='verified'){
+    const labels={before:'잠정 공시 전',ambiguous:'질문 확인 필요',unreviewed:'검수 범위 밖',error:'검증 실패'};
+    if(r||history.length||!Object.hasOwn(labels,result.state))throw Error();
+    $('state').textContent=labels[result.state];
+    add($('facts'),'p',reason,'muted');
+    return;
+  }
+  const c=r.cell,metric={매출:'매출액',영업이익:'영업이익'}[q.metric];
+  if(!metric||c.label!==metric||r.issuer!=='SK하이닉스'||r.scope!=='연결'||r.unit!=='백만원'||
+     r.basis!=='published'||r.published>$('day').value||history.length!==1||
+     history[0].url!==c.link||history[0].published!==r.published||
+     !/^2026Q[123]$/.test(r.q)||q.end!==['2026-03-31','2026-06-30','2026-09-30'][+r.q.at(-1)-1]||
+     r.receipt.slice(0,8)!==r.published.replaceAll('-','')||c.table!==2||
+     c.row!==(metric==='매출액'?5:7)||c.col!==3)throw Error();
+  $('state').textContent='잠정 실적 · DART';
+  const box=add($('facts'),'div','','quarterAmount preliminaryAmount');
+  add(box,'small',r.issuer+' · 연결 · '+r.q+' 잠정 '+metric);
+  const amount=add(box,'b','');
+  filingAmountLink(amount,{receipt:r.receipt,cells:{value:c}},'value');
+  amount.append(' 백만원');
+  add(box,'small',r.published+' 공시일 기준 사후 재구성 · 정기보고서와 다를 수 있습니다.');
+  add(box,'small','원문 확보 '+collectionStamp(r.ready));
+}
+
+function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
   if(payment?.state==='verified'&&!paymentMatches(payment,history,$('day').value)){rejectCell();return;}
   for(const fact of facts){
     const template=document.createElement('template');
@@ -313,14 +346,20 @@ function render({intent:q,payment_evidence:payment,facts,suggestion:s,announceme
   if(q.metric==='재고' && !q.unsupported){
     add($('intent'),'div',q.inventory_unmatched?'요청한 대상·단위 미확인 · 자사 금액 표시 제외':'자사 장부금액 이력 · 고객사 및 수량은 미확인','muted');
   }
-  if(payment?.state==='verified')showPayment(payment);
+  if(pre){
+    try{
+      if(facts.length||announcement||quarter||payment)throw Error();
+      showPreliminary(pre,q,history,s.reason);
+    }catch{rejectCell();return;}
+  }
+  else if(payment?.state==='verified')showPayment(payment);
   else if(quarter) showQuarter(quarter);
   else if(error){
     $('state').textContent='검증 실패';
     add($('facts'),'p',error+' · 금액 표시 보류');
   }
   else if(!facts.length) add($('facts'),'p',q.ambiguous?'비교 기준 확인 전 · 가이던스 미저장':'조회 가능한 DART 검수 셀이 없습니다.','muted');
-  if(!facts.length&&!quarter&&!announcement&&!error&&(q.unsupported||s.rule==='S0'||q.metric==='미등록')){
+  if(!pre&&!facts.length&&!quarter&&!announcement&&!error&&(q.unsupported||s.rule==='S0'||q.metric==='미등록')){
     const help=add($('facts'),'div','','guidedHelp');
     add(help,'p','한 분기와 항목 하나를 지정하세요. 예시 · 2024Q3 연결 매출. 기준일에 공개된 자료만 표시됩니다.');
     button(help,'분기와 항목 선택하기',()=>{
@@ -345,8 +384,8 @@ function render({intent:q,payment_evidence:payment,facts,suggestion:s,announceme
   if(history.length){
     const timeline=$('timeline');
     add(timeline,'h3','공개 이력 · '+history.length+'개 근거');
-    if(!facts.length&&!announcement&&!quarter&&!error&&!payment)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
-    if(q.forecast_only)$('state').textContent='증권사 추정 · 실제값 제외';
+    if(!pre&&!facts.length&&!announcement&&!quarter&&!error&&!payment)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
+    if(!pre&&q.forecast_only)$('state').textContent='증권사 추정 · 실제값 제외';
     const refs=quarterRefs(quarter||comparison);
     for(const item of history){
       const line=add(timeline,'div','','entry');

@@ -1014,8 +1014,45 @@ def payment_answer(req, q, request):
     chosen = interview.select(q, req.answers, primary, items, verified)
     return dict(intent=q, facts=[], announcement=None, suggestion=chosen, history=items, quarter_evidence=None, quarter_error=error, inventory_comparison=None, payment_evidence=result)
 
+def preliminary_answer(req, q):
+    """Restrict explicit 2026 provisional requests to one reviewed three-month cell."""
+    compact = re.sub('\\s+', '', req.text.lower())
+    args = quarter_request(q, re.sub('잠정치?', '', req.text), req.day)
+    state = 'unreviewed'
+    ref = None
+    error = None
+    if q['ambiguous'] or compact.count('잠정') != 1 or re.search('비교|확정|정기보고서|차이', compact) or ('매출' in compact and '영업이익' in compact) or (not re.search('[1-4]분기|q[1-4]|[1-4]q|(?:이번|직전|지난)분기', compact)):
+        state = 'ambiguous'
+    elif args and args[0] in ('2026Q1', '2026Q2', '2026Q3') and (args[1] in ('매출', '영업이익')) and (args[2] == '3개월') and (not re.search('누적|누계', compact)):
+        try:
+            releases = preliminary.reviewed()
+            if [r['q'] for r in releases] != ['2026Q1', '2026Q2', '2026Q3']:
+                raise ValueError
+            snapshot = preliminary_result(req.day, 'published', releases, interim_result(req.day, 'published', []))
+            row = next((r for r in snapshot['rows'] if r['q'] == args[0]), None)
+            if row:
+                key = 'sales' if args[1] == '매출' else 'profit'
+                ref = {k: row[k] for k in ('issuer', 'q', 'published', 'ready', 'receipt', 'sha256', 'unit', 'scope')}
+                ref.update(cell=row['cells'][key], basis='published')
+                state = 'verified'
+            else:
+                state = 'before'
+        except (ValueError, KeyError, TypeError, IndexError, OSError):
+            state = 'error'
+            error = '잠정 공시 원문 재검수 필요'
+    prompts = {'ambiguous': ('분기와 지표 확인', '어느 분기의 잠정 매출 또는 영업이익을 확인할까요?', '분기와 지표를 하나씩 지정하고 정기보고서와 잠정 공시를 구분해 주세요.'), 'unreviewed': ('검수 범위 확인', 'SK하이닉스의 연결 기준 당분기 매출 또는 영업이익인가요?', '검수한 잠정 실적 범위 밖입니다. 다른 공시 금액으로 대체하지 않습니다.'), 'before': ('공개 전 잠정 실적', '기준일을 바꾸거나 이전 분기의 실적을 확인할까요?', '조회 기준일 말까지 해당 분기의 잠정 공시가 공개되지 않았습니다.'), 'error': ('원문 판본 확인', '공시 원문 판본을 다시 확인할까요?', error), 'verified': ('잠정치의 변동 가능성', '잠정 실적에 반영한 추정 항목 중 결산 과정에서 조정될 수 있는 부분은 무엇인가요?', '연결 잠정 실적입니다. 정기보고서의 금액과 다를 수 있습니다.')}
+    hypothesis, question, reason = prompts[state]
+    primary = dict(rule='PRE_' + state.upper(), hypothesis=hypothesis, question=question, reason=reason, choices={})
+    items = []
+    if ref:
+        cell = ref['cell']
+        items.append(dict(source=ref['issuer'], published=ref['published'], kind='DART 연결 잠정 실적', detail=f"{ref['q']} {cell['label']} · 표 {cell['table']} 행 {cell['row']} 열 {cell['col']}", url=cell['link']))
+    return dict(intent=q, facts=[], announcement=None, history=items, quarter_evidence=None, quarter_error=error, inventory_comparison=None, preliminary_evidence=dict(state=state, source=ref), suggestion=interview.select(q, req.answers, primary, items, bool(ref)))
+
 def query(req):
     q = interpret(req.text, req.day, req.scope)
+    if '잠정' in req.text and ((q.get('end') or '').startswith('2026') or '2026' in req.text):
+        return preliminary_answer(req, q)
     payment = cash_request(req.text, req.scope)
     if payment and (not q['unsupported']) and (q['metric'] == '미등록'):
         return payment_answer(req, q, payment)

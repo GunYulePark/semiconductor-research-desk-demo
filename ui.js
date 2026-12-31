@@ -234,7 +234,7 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
     add(a,'strong',announcement.published+' · '+q.metric+' '+announcement.amount.toLocaleString('ko-KR')+'억 원');
     const d=add(a,'details','');
     add(d,'summary','회사 발표 원문 · 억 원 단위 · 별도 수치로 사용하지 않음');
-    add(d,'div',announcement.excerpt+'…');
+    add(d,'div','회사 발표 첫 문단 · '+announcement.locator,'muted');
   }
   $('state').textContent=facts.length?'실제 공시 · '+facts.length+'셀':announcement?'회사 발표 · DART 미확인':'미확인';
   $('intent').textContent=q.unsupported?'지원 범위 밖':(q.product?q.product+' ':'')+q.metric+' · '+q.label+' · '+q.scope;
@@ -562,6 +562,18 @@ function rollingMenu(host){
   if(rollingActive)rollingPanel(host);
   return rollingActive;
 }
+function releaseWarning(parent,step,day){
+  const e=step.timing?.evidence;
+  if(step.timing?.state!=='announced')return;
+  if(step.q!=='2024Q3'||e?.published!=='2024-10-24'||day<e.published||
+     e.url!=='https://news.skhynix.co.kr/3q-2024-business-results/'||
+     e.excerpt_sha256!=='dc858792dd21c3ec6b0818127c4aba8d9e1d08cbd5db29f3dcfdd1fdd4db0d5a'){
+    add(parent,'aside','실적 발표 판본 재확인 필요 · 원문 연결 보류');
+    return;
+  }
+  const warning=add(parent,'aside',step.q+' · 모의 기준일까지 회사 실적이 발표됐습니다. 이 계산은 발표값을 사용하지 않은 사후 모의입니다. ');
+  link(warning,'회사 발표 '+e.published+' · 첫 문단',dartPosition(e.url,'SK하이닉스가 24일 실적발표회를 열고')).className='releaseNotice';
+}
 function rollingPanel(host){
   const panel=add(host,'section','','rollingPanel');
   const title=add(panel,'div','','line');
@@ -615,10 +627,8 @@ function rollingPanel(host){
       if(!data.available){add(result,'p','이 기준일에는 공개된 정기보고서가 없습니다.');return;}
       for(const s of data.projection){
         const t=s.timing;
-        if(t.state==='announced'){
-          const warning=add(result,'aside',s.q+' · 기준일까지 회사 실적이 발표됐습니다. 이 계산은 발표값을 사용하지 않은 사후 모의입니다. ');
-          link(warning,'회사 발표 '+t.evidence.published,t.evidence.url);
-        }else if(t.state==='ended'){
+        releaseWarning(result,s,day);
+        if(t.state==='ended'){
           add(result,'aside',s.q+' · 분기 종료 후 모의입니다. 정기보고서 외 실적 발표 여부는 미확인입니다.');
         }
       }
@@ -768,6 +778,7 @@ function rollingReview(parent,day,steps){
       if(call!==version||!box.isConnected)return;
       if(!result.available){add(area,'p','기준 실적을 확인할 수 없습니다.');return;}
       add(area,'h3','결과 확인일 '+review_day+' · 백만원');
+      for(const row of result.rows)releaseWarning(area,row,day);
       const body=predTable(area,['분기','항목','모의','실제','실제 − 모의']);
       for(const row of result.rows){
         if(!row.actual){

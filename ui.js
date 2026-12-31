@@ -918,6 +918,34 @@ function releaseWarning(parent,step,day){
   const warning=add(parent,'aside',step.q+' · 모의 기준일까지 회사 실적이 발표됐습니다. 이 계산은 발표값을 사용하지 않은 사후 모의입니다. ');
   link(warning,'회사 발표 '+e.published+' · 첫 문단',dartPosition(e.url,'SK하이닉스가 24일 실적발표회를 열고')).className='releaseNotice';
 }
+function rollingAssumptions(parent,path){
+  const box=add(parent,'details','','rollingAssumptions');
+  add(box,'summary','직전 분기 대비 입력과 누적 적용값');
+  add(box,'p',path.anchor_q+'의 모의 가격·물량 지수를 각각 100으로 둡니다. 직전 지수에 (1 + 변화율)을 곱합니다. 원가율과 판관비는 직전 값에 증감을 더합니다. 증분 투자는 제외합니다.');
+  const fmt=value=>Number(value).toLocaleString('ko-KR',{maximumFractionDigits:4});
+  const signed=value=>(Number(value)>0?'+':'')+fmt(value);
+  const body=predTable(box,['분기','가격 지수','물량 지수','원가율','판관비 (백만원)']);
+  const {sales,cost,sga}=path.base;
+  predRow(body,[path.anchor_q+' 기준','100','100',fmt(100*Number(cost)/Number(sales))+'%',fmt(sga)]);
+  for(const step of path.projection){
+    const a=step.assumptions;
+    predRow(body,[step.q+' 모의',fmt(step.price_index),fmt(step.volume_index),
+      fmt(step.cost_rate_pct)+'%',fmt(step.values.sga)]).className='total';
+    predRow(body,['전기 대비',signed(a.price_pct)+'%',signed(a.volume_pct)+'%',
+      signed(a.cost_pp)+'%p',signed(a.sga_delta)]);
+  }
+  add(box,'p','적용값은 소수 넷째 자리까지 표시합니다. 기준 원가율 = 매출원가 ÷ 매출. 가격과 물량은 사용자 가정입니다.','muted');
+  const annual=path.anchor_sources.length===2;
+  if(annual)add(box,'p','기준 4분기 금액 = 연간 누적 − 3분기 누적');
+  for(const source of [...path.anchor_sources].reverse()){
+    const line=add(box,'div','','cashLine');
+    add(line,'strong',source.q+(annual?' 누적':' 3개월'));
+    for(const [key,label] of [['sales','매출'],['cost','매출원가'],['sga','판관비']]){
+      const cell=source.cells[key+(annual?'_ytd':'')];
+      link(line,label,quarterCellUrl(source.q,source.sections[cell.section],cell));
+    }
+  }
+}
 function rollingPanel(host){
   const panel=add(host,'section','','rollingPanel');
   const title=add(panel,'div','','line');
@@ -1001,6 +1029,7 @@ function rollingPanel(host){
       add(effects,'p','기준 매출총이익에 가격·물량의 누적 변동률과 두 변동률의 곱을 각각 적용합니다. 원가율 효과는 변경 매출 × 누적 원가율 변화의 음수입니다. 반올림 전 합계를 검증합니다.');
       add(result,'p','매출 = 기준 매출 × 가격 배수 × 물량 배수. 영업이익 = 매출 − 매출원가 − 판관비. CAPEX는 포함하지 않습니다.','muted');
       rollingSources(result,data.anchor_sources);
+      rollingAssumptions(result,data);
       rollingCash(result,day,data.anchor_q,cashCache);
       rollingInvestment(result,day,steps,data.projection[0].q,draft);
       rollingReview(result,day,steps,data);

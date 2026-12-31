@@ -1194,13 +1194,16 @@ function acquisitionNote(entry,item){
   add(panel,'p',info.reason);
   const detail=add(panel,'details','');
   add(detail,'summary','공시 원문 위치 및 환산식');
+  acquisitionSources(detail,info,item.url);
+}
+function acquisitionSources(detail,info,url){
   add(detail,'p','원문 강조를 지원하지 않는 브라우저에서는 표 1의 행과 열을 확인하세요.','muted');
   for(const f of info.fields){
-    link(add(detail,'p',''),f.label+'　'+f.value+' · '+f.row+'행 '+f.col+'열',dartPosition(item.url,f.value));
+    link(add(detail,'p',''),f.label+'　'+f.value+' · '+f.row+'행 '+f.col+'열',dartPosition(url,f.value));
   }
   for(const [label,target] of [['계약금액','계약금액 €'+info.eur_million+'백만을'],['환율',info.rate+'원/EUR'],
     ['분할 지급','분할하여 대금을 지급할 예정입니다'],['인도 일정','최종 기계장치를 인도받을 것으로 예상되는 일자']]){
-    link(add(detail,'div',''),label+' 원문',dartPosition(item.url,target));
+    link(add(detail,'div',''),label+' 원문',dartPosition(url,target));
   }
   add(detail,'p','계약금액 '+info.eur_million+'백만 EUR × 1,000,000 × '+info.rate+'원/EUR = '+info.won+'원');
   add(detail,'p','환율·분할 지급·인도 일정 근거 · 표 1 '+info.note_row+'행 '+info.note_col+'열. 실제 취득가액과 일정은 변동될 수 있습니다.','muted');
@@ -1246,7 +1249,11 @@ function noticeNote(entry,info){
   const stamp=s=>s.slice(0,19).replace('T',' ');
   add(panel,'h3',info.issuer+' · IR 개최 예정');
   for(const {city,start,end} of info.schedule){
-    add(panel,'div',city+'　'+start+(start===end?'':' ~ '+end));
+    const label=city+'　'+start+(start===end?'':' ~ '+end);
+    const slot=info.fields.schedule.raw.split(' - ').find(part=>part.startsWith(city+' : '));
+    const line=add(panel,'div','');
+    if(slot)link(line,label,dartPosition(info.url,slot.split(' 2. ')[0]));
+    else line.textContent=label;
   }
   add(panel,'p','표 1의 1·11행 기준 · 일정 변경 가능 · 시각과 시간대 미기재','muted');
   add(panel,'p','개최 여부와 실제 발언은 미확인입니다. 안내된 의제로 수주나 특정 고객을 확정할 수 없습니다.');

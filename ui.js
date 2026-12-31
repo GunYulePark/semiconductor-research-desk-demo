@@ -885,7 +885,8 @@ async function showReviewedCash(area,result,include_interim){
     if(!host.isConnected)return;
     if(!data.available||data.day!==day||data.anchor_q!==anchor_q||data.review_day!==review_day||
        data.rows.length!==horizon||data.rows.some((r,i)=>r.q!==result.rows[i].q||r.status!==result.rows[i].status||
-       (r.actual&&(!result.rows[i].actual||r.actual.q!==r.q||r.actual.published>review_day)))){
+       (r.actual&&(!result.rows[i].actual||r.actual.q!==r.q||r.actual.published>review_day||
+          (/^2026Q[123]$/.test(r.q)&&r.actual.sources[0].receipt!==result.rows[i].sources[0].receipt))))){
       throw Error('지급 근거 기준 불일치');
     }
     body.replaceChildren();
@@ -944,6 +945,24 @@ function rollingSources(parent,sources,caption="기준 공시 및 원문 셀"){
 }
 
 
+function matchesReview(row,step,include){
+  const fields=['sales','cost','sga','profit'];
+  if(row.q!==step.q||fields.some(k=>row.simulation[k]!==step.values[k]))return false;
+  if(!row.actual)return ['unavailable','already_reported'].includes(row.status)&&!row.bridge&&!row.difference;
+  if(row.status!=='reported'||(!include&&/^2026Q[123]$/.test(row.q)))return false;
+  // Display guard only. The engine uses Decimal for all monetary calculations.
+  const near=(x,y)=>x!=null&&Number.isFinite(+x)&&Number.isFinite(y)&&
+    Math.abs(+x-y)<=Math.max(1e-6,Math.abs(y)*1e-13);
+  const a=row.actual,s=row.simulation,b=row.bridge;
+  if(fields.some(k=>!near(row.difference[k],a[k]-s[k])))return false;
+  if(+s.sales<=0)return b.available===false;
+  const rate=s.cost/s.sales;
+  return b.available===true&&b.formula==='sales-first-v1'&&
+    near(b.total,+row.difference.profit)&&near(b.effects.sales,(a.sales-s.sales)*(1-rate))&&
+    near(b.effects.cost_rate,a.sales*rate-a.cost)&&near(b.effects.sga,s.sga-a.sga)&&
+    near(b.simulated_rate_pct,100*rate)&&near(b.actual_rate_pct,100*a.cost/a.sales);
+}
+
 function rollingReview(parent,day,steps,path){
   const box=add(parent,'details','');
   box.id='rollingReview';
@@ -979,7 +998,7 @@ function rollingReview(parent,day,steps,path){
       if(call!==version||!box.isConnected)return;
       if(!result.available){add(area,'p','기준 실적을 확인할 수 없습니다.');return;}
       if(result.day!==day||result.review_day!==review_day||result.anchor_q!==path.anchor_q||
-         result.rows.length!==path.projection.length||result.rows.some((r,i)=>r.q!==path.projection[i].q))throw Error();
+         result.rows.length!==path.projection.length||result.rows.some((r,i)=>!matchesReview(r,path.projection[i],include_interim)))throw Error();
       add(area,'h3','결과 확인일 '+review_day+' · 백만원');
       if(include_interim)add(area,'p','2026년 공시일 기준 사후 재구성 · 실제 금액을 누르면 DART 해당 셀이 열립니다.','muted');
       for(const row of result.rows)releaseWarning(area,row,day);
@@ -996,6 +1015,7 @@ function rollingReview(parent,day,steps,path){
           if(include_interim&&row.q.startsWith('2026')){
             const ref=row.sources[0],cell=ref.cells[field];
             if(ref.q!==row.q||ref.published<=day||ref.published>review_day||cell.span!=='3개월'||
+               !ref.sections[cell.section].url.startsWith("https://dart.fss.or.kr/report/viewer.do?rcpNo="+ref.receipt+"&")||
                cell.value!==row.actual[field]||cell.link!==quarterCellUrl(row.q,ref.sections[cell.section],cell))throw Error();
             const td=tr.cells[3];
             td.replaceChildren();

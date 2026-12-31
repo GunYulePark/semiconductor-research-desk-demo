@@ -1864,8 +1864,8 @@ let marketTicket=0;
 $('market').onclick=()=>navigate('market');
 $('day').addEventListener('input',()=>{if(!marketView.hidden)loadMarket();});
 function marketRate(v){return v.toFixed(3);}
-function marketTable(box,entries){
-  const body=predTable(box,['거래일','시작 종가일','종료 종가일','SK하이닉스 (원)','KOSPI (pt)','종목 %','시장 %','초과 %p']);
+function marketTable(box,entries,issuer='SK하이닉스'){
+  const body=predTable(box,['거래일','시작 종가일','종료 종가일',issuer+' (원)','KOSPI (pt)','종목 %','시장 %','초과 %p']);
   for(const [h,r] of Object.entries(entries)){
     if(!r){predRow(body,[h,'관측 기간 미도래']);continue;}
     predRow(body,[h,r.start,r.finish,...[0,1].map(i=>r.opening[i]+' → '+r.closing[i]),marketRate(r.stock),marketRate(r.index),marketRate(r.excess)]);
@@ -2048,6 +2048,17 @@ const sectorsView=$('sectorsView');
 let sectorTicket=0;
 $('sectors').onclick=()=>navigate('sectors');
 $('day').addEventListener('input',()=>{if(!sectorsView.hidden)loadSectors();});
+function sectorAmount(parent,doc,key,value){
+  const cell=doc.cells[key],section=doc.sections[cell.section];
+  if(cell.value!==value||Number(cell.raw.replaceAll(',',''))!==value){
+    add(parent,'span','금액 재검수 필요');
+    return;
+  }
+  const a=add(parent,'a',predNumber(value),'sectorAmount');
+  a.href=quarterCellUrl(doc.q,section,cell);
+  a.target='_blank';a.rel='noreferrer';
+  a.title=doc.q+' '+cell.label+' · 표 '+cell.table+' 행 '+cell.row+' 셀 '+cell.col;
+}
 function sectorProof(card,firm){
   const details=add(card,'details','');
   add(details,'summary','공시 원문과 시세 근거');
@@ -2056,7 +2067,7 @@ function sectorProof(card,firm){
     for(const key of ['sales','profit','inventory']){
       const c=doc.cells[key],section=doc.sections[c.section];
       const line=add(details,'p','');
-      link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,section.url);
+      link(line,section.section+' · 표 '+c.table+' 행 '+c.row+' 셀 '+c.col,quarterCellUrl(doc.q,section,c));
       add(line,'small','　'+c.label+' · '+c.span+' '+c.raw+'백만 원');
     }
   }
@@ -2064,9 +2075,13 @@ function sectorProof(card,firm){
     const line=add(details,'p','');
     link(line,event.clock+' '+event.title+' · 목록 '+event.row+'행',event.url);
   }
-  link(details,'종목 일봉',firm.stock.url);
-  link(details,'KOSPI 일봉',firm.index.url);
-  marketTable(details,firm.reactions);
+  add(details,'h4','종가 대조 · 네이버 일봉의 날짜별 다섯 번째 필드');
+  add(details,'p','아래 표는 수집 당시의 시작·종료 종가입니다. 원자료 링크는 현재 제공되는 전체 일봉 XML이며 과거 수집본과 다를 수 있습니다.','muted');
+  marketTable(details,firm.reactions,firm.name);
+  for(const [name,meta] of [[firm.name,firm.stock],['KOSPI',firm.index]]){
+    link(add(details,'p',''),name+' 일봉 XML',meta.url);
+    add(details,'p','수집 '+meta.fetched+' · SHA-256 '+meta.sha256,'muted');
+  }
 }
 function sectorQuestion(card,firm){
   const box=add(card,'div','','sectorQuestion');
@@ -2090,11 +2105,14 @@ function showSectorGroup(box,g){
   const score=add(box,'section','');
   add(score,'h3',g.origin+' → '+g.q+'　·　공통 예측 기준일 '+g.asof+'　·　정기공시 '+g.published);
   add(score,'p','직전 분기 3개월 실적을 그대로 유지하는 내부 기준 모형입니다. 당시 증권사 전망과 구분합니다. 오차는 실제 − 추정, 절대오차율은 오차 절댓값 ÷ 실제 절댓값입니다.');
+  add(score,'p','추정 기준과 실제 금액을 누르면 해당 분기 DART 원문으로 이동합니다.','muted');
   const table=predTable(score,['기업','연결 · 백만 원','한 분기 전 추정','공시 실제','오차','절대오차율']);
   for(const firm of g.firms){
     for(const [k,label] of [['sales','매출'],['profit','영업이익']]){
       const m=firm.metrics[k];
-      predRow(table,[firm.name,label,m.previous,m.actual,m.error,m.ape===null?'산출 불가':m.ape.toFixed(2)+'%']);
+      const row=predRow(table,[firm.name,label,'','',m.error,m.ape===null?'산출 불가':m.ape.toFixed(2)+'%']);
+      sectorAmount(row.cells[2],firm.prior,k,m.previous);
+      sectorAmount(row.cells[3],firm.current,k,m.actual);
     }
   }
   const market=add(box,'section','');
@@ -2113,7 +2131,11 @@ function showSectorGroup(box,g){
     add(card,'h3',firm.name+' · '+firm.sector);
     add(card,'p','공개 '+firm.clock+' / 마감 '+firm.close+' KST · 같은 날 다른 자사 공시 '+(firm.events.length-1)+'건');
     const inv=firm.metrics.inventory;
-    add(card,'p','연결 재고자산 '+predNumber(inv.previous)+' → '+predNumber(inv.actual)+'백만 원');
+    const inventory=add(card,'p','연결 재고자산 ');
+    sectorAmount(inventory,firm.prior,'inventory',inv.previous);
+    inventory.append(' → ');
+    sectorAmount(inventory,firm.current,'inventory',inv.actual);
+    inventory.append('백만 원');
     sectorQuestion(card,firm);
     sectorProof(card,firm);
   }

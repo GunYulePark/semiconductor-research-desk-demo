@@ -923,7 +923,11 @@ def query(req):
     args = None if error or facts or announcement else quarter_request(q, req.text, req.day)
     if args:
         try:
-            extra = quarter_evidence(quarter_costs.history(req.day), req.day, *args)
+            if args[0] in ('2026Q1', '2026Q2', '2026Q3'):
+                snapshot = interim_view.view(req.day, 'published')
+                extra = interim_view.ir_result(snapshot, req.day, *args)
+            else:
+                extra = quarter_evidence(quarter_costs.history(req.day), req.day, *args)
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             error = '분기 원문 검수 필요'
     if facts and q['metric'] == '재고' and (q['scope'] == '연결') and q['end'] and any((f['period'] == '전기말' for f in facts)):
@@ -1091,6 +1095,32 @@ def interim_result(day, basis, rows):
             raise ValueError('유형자산 지급 근거 순서 불일치')
         items.append(row)
     return dict(day=day.isoformat(), basis=basis, precision='day', timezone='Asia/Seoul', issuer='SK하이닉스', unit='백만원', scope='연결', rows=items)
+
+def ir_result(snapshot, day, quarter, metric, period):
+    """The IR desk uses historical filing dates, with acquisition time disclosed."""
+    if snapshot['day'] != day.isoformat() or snapshot['basis'] != 'published':
+        raise ValueError('분기 조회 기준 불일치')
+    rows = []
+    for i, row in enumerate(snapshot['rows']):
+        if row['q'] != quarter:
+            continue
+        cells = row['cells']
+        item = dict(row, scope=snapshot['scope'], unit=snapshot['unit'], main='https://dart.fss.or.kr/dsaf001/main.do?rcpNo=' + row['receipt'])
+        for key in ('sales', 'cost', 'sga', 'profit', 'inventory'):
+            item[key] = cells[key]['value']
+            if key != 'inventory':
+                prior = snapshot['rows'][i - 1]['cells'][key + '_ytd']['value'] if i else 0
+                item[key + '_gap'] = item[key] + prior - cells[key + '_ytd']['value']
+                if item[key + '_gap']:
+                    raise ValueError('당기 손익 누적 대조 실패')
+        item['reconciliation'] = item['sales'] - item['cost'] - item['sga'] - item['profit']
+        rows.append(item)
+    result = quarter_evidence(rows, day, quarter, metric, period)
+    if result:
+        result.update(basis='published', collected=rows[0]['collected'])
+    return result
+
+interim_view=NS(view=lambda day,basis:interim_result(day,basis,data['interim']),ir_result=ir_result)
 
 def release_notice(q, day):
     quarter_end = f'{q[:4]}-' + ('03-31', '06-30', '09-30', '12-31')[int(q[-1]) - 1]

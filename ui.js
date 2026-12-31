@@ -52,6 +52,7 @@ function clearGuided(){
   guidedBackup=null;
   $('undoGuided').hidden=true;
 }
+for(let q=3;q>=1;q--)add($('guidedQuarter'),'option','2026Q'+q);
 for(let year=2025;year>=2021;year--){
   for(let q=4;q>=1;q--)add($('guidedQuarter'),'option',year+'Q'+q);
 }
@@ -195,6 +196,11 @@ function showQuarter(row){
   add(box,'small',[row.issuer,row.scope,row.q,row.period,row.metric].join(' · '));
   add(box,'b',fmt(row.value)+' '+row.unit);
   add(box,'small',row.published+' 공개 기준 · '+(derived?'연간 − 3분기 누적':'원문 금액'));
+  if(row.basis==='published'){
+    add(box,'small','공시일 기준 사후 재구성 · 원문 확보 '+collectionStamp(row.collected));
+    const ref=row.sources[0];
+    link(box,'DART 원문 금액',quarterCellUrl(ref.q,ref.section,ref.cell));
+  }
   const equation=(refs,n)=>refs.map(x=>'('+fmt(x.cell.value)+')').join(' − ')+' = '+fmt(n)+' '+row.unit;
   if(derived)add(v,'p',equation(row.sources,row.value));
   if(gap){
@@ -283,7 +289,9 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
       const broker=item.kind==='증권사 추정'&&({'DS투자증권':'ds','교보증권':'kyobo'})[item.source];
       const label=q.metric==='출하'?q.product+' 출하':q.metric;
       const fact=facts.find(f=>f.url===item.url&&item.detail.endsWith(' / '+f.raw+' '+f.unit));
-      if(fact)a.href=factHref(fact);
+      const interim=quarter?.basis==='published'&&quarter.sources[0];
+      if(interim&&item.url===interim.section.url)a.href=quarterCellUrl(interim.q,interim.section,interim.cell);
+      else if(fact)a.href=factHref(fact);
       else if(broker&&inputAnchors.ds[label])a.href=inputHref(broker,label);
       else if(announcement&&item.url===announcement.url)a.href=$('announcement').querySelector('a').href;
       else if(call)a.href=item.url+'#:~:text='+encodeURIComponent(item.target);

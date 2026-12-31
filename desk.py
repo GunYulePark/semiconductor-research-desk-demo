@@ -108,6 +108,9 @@ def run_browser(path,payload):
                 comparison=compare_path(data["quarters"],day,values,review_day)
                 result["review"]=review_investment(result,comparison)
         return result
+    if path=="/reports/review":
+        comparison=run_browser("/reports/bridge",payload)
+        return broker_review(day,comparison,data["quarters"])
     if path=="/reports/bridge":
         sources=reports.visible(day)
         ds=[r for r in sources if r["id"]=="ds"]
@@ -996,6 +999,54 @@ def profit_difference(simulated, actual):
     if abs(sum(effects.values()) - gap) > D('0.000001'):
         raise ValueError('사후 손익 차이 분해 불일치')
     return dict(available=True, formula='sales-first-v1', effects=effects, total=gap, simulated_rate_pct=base_rate * 100, actual_rate_pct=current_rate * 100, price_effect=None, volume_effect=None)
+
+def broker_review(day, comparison, rows):
+    """Use announcement precision first, then only the filed three-month amounts."""
+    if not comparison['available']:
+        return dict(available=False)
+    if str(comparison['day']) != day.isoformat() or comparison['formula'] != 'kyobo-to-ds-pq-v1' or [r['id'] for r in comparison['reports']] != ['kyobo', 'ds'] or any((r['published'] > day.isoformat() or r['published'] >= '2024-10-24' for r in comparison['reports'])):
+        raise ValueError('전망 공개 기준 불일치')
+    result = dict(available=True, day=day, q='2024Q3', unit='십억원', scope='연결', state='pending', actual={}, sources={}, reviews=[])
+    if day < date(2024, 10, 24):
+        return result
+    filed = day >= date(2024, 11, 14)
+    actual = {}
+    sources = {}
+    for key, label in (('sales', '매출'), ('profit', '영업이익'), ('cost', '매출원가'), ('sga', '판관비')):
+        if filed:
+            item = quarter_evidence(rows, day, '2024Q3', label, '3개월')
+            if not item or item['sources'][0]['receipt'] != '20241114001712' or item['published'] != '2024-11-14':
+                raise ValueError('분기보고서 확인 필요')
+            actual[key] = D(item['value']) / 1000
+            sources[key] = item['sources'][0]
+        elif key in ('sales', 'profit'):
+            item = release.lookup(dict(unsupported=False, ambiguous=False, forecast_only=False, metric=label, scope='연결', end='2024-09-30', preferred='3개월'), day)
+            if not item or item['published'] != '2024-10-24' or item['unit'] != '억 원':
+                raise ValueError('회사 발표 확인 필요')
+            actual[key] = D(item['amount']) / 10
+            sources[key] = item
+    if filed and actual['sales'] - actual['cost'] - actual['sga'] != actual['profit']:
+        raise ValueError('실제 연결 손익 불일치')
+    result.update(state='filed' if filed else 'announced', actual=actual, sources=sources, previous=comparison['previous'], model_formula=comparison['formula'])
+    for report, side in zip(comparison['reports'], ('before', 'after'), strict=True):
+        gaps = {}
+        simulated = {}
+        for key, label in (('sales', '매출'), ('profit', '영업이익')):
+            published = D(report['values'][label]['value'])
+            value = D(comparison['totals'][label][side])
+            simulated[key] = value
+            gaps[key] = dict(published=published, modeled=value, actual_minus_published=actual[key] - published, actual_minus_model=actual[key] - value, model_minus_published=value - published)
+        factors = None
+        if filed:
+            previous = comparison['previous']
+            rate = D(previous['매출원가']['raw'].replace(',', '')) / D(previous['매출']['raw'].replace(',', ''))
+            simulated['cost'] = simulated['sales'] * rate
+            simulated['sga'] = D(previous['판관비']['raw'].replace(',', '')) / 1000
+            if abs(simulated['sales'] - simulated['cost'] - simulated['sga'] - simulated['profit']) > D('1e-16'):
+                raise ValueError('공통 모형 손익 불일치')
+            factors = profit_difference(simulated, actual)
+        result['reviews'].append(dict(id=report['id'], forecast=report, gaps=gaps, model_profit_bridge=factors))
+    return result
 
 def compare_path(rows, day, steps, review_day):
     if review_day < day:

@@ -52,7 +52,7 @@ async function boot(retry=false){
   notice.textContent=readyText+' · 계산 엔진 준비 중…';
   if(!runtime)runtime=loadRuntime().catch(error=>{runtime=null;throw error;});
   const [py,code,raw]=await Promise.all([
-    runtime,verifiedText('desk.py','f8415b2d6289eebbf4867124623199659146c298b4c81e5209311ebfb5946a40',retry),
+    runtime,verifiedText('desk.py','28822c4f38ab36f69240a56e2341032a225c266cdcb5681dc482357d6a0e70d1',retry),
     verifiedText('evidence.json','bb13894a25cd234d09e8781451622b5d3ae64ba716610e58fe67c5a8e4989d84',retry)
   ]);
   py.globals.set('raw',raw);
@@ -88,7 +88,7 @@ async function deskFetch(url,opts={}){
     const cached=await Promise.race([initial,engine.then(call=>call?null:initial)]);
     if(cached)return Response.json(cached);
   }
-  if(['/evidence/search','/query','/reports/bridge','/scenario','/quarters/cash','/quarters/cash-review','/quarters/scenario','/quarters/compare','/quarters/investment','/prediction','/investment/preview'].includes(path)){
+  if(['/evidence/search','/query','/reports/bridge','/reports/review','/scenario','/quarters/cash','/quarters/cash-review','/quarters/scenario','/quarters/compare','/quarters/investment','/prediction','/investment/preview'].includes(path)){
     const call=await engine;
     if(!call)throw Error('Python unavailable');
     const result=JSON.parse(call(path,JSON.stringify(args)));

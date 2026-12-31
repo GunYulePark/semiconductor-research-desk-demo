@@ -426,7 +426,7 @@ async function loadReports(){
     add(source,'h2','원문 근거');
     add(source,'div','').id='source';
     table.querySelector('button').click();
-    if(reports.length===2)showBrokerBridge(day,ticket);
+    if(reports.length===2){showBrokerBridge(day,ticket);showBrokerReview(day,ticket);}
   }catch{add(wrap,'p','리포트 조회에 실패했습니다.');}
 }
 
@@ -465,6 +465,60 @@ async function showBrokerBridge(day,ticket){
     add(detail,'p','공통 모형은 2분기 연결 매출원가율과 판관비를 고정합니다. 위 전망표의 숫자를 선택하면 각 보고서의 원문 위치가 열립니다.','muted');
   }catch{
     body.textContent='공통 모형 계산을 확인할 수 없습니다. 위 표에서 발표 전망과 원문을 확인하세요.';
+  }
+}
+
+async function showBrokerReview(day,ticket){
+  const panel=add(view,'section','','brokerReview');
+  add(panel,'h2','2024년 3분기 · 실제 실적과 전망 오차');
+  const body=add(panel,'div','공개된 실적 확인 중…');
+  try{
+    const data=await fetchData('/reports/review?day='+day);
+    if(ticket!==generation||!panel.isConnected)return;
+    if(!data.available||data.day!==day)throw Error();
+    if(data.state==='pending'){
+      body.textContent='기준일까지 확인된 회사 실적 발표가 없습니다.';
+      return;
+    }
+    if(!['announced','filed'].includes(data.state))throw Error();
+    body.replaceChildren();
+    const filed=data.state==='filed';
+    const fmt=x=>Number(x).toLocaleString('ko-KR',{minimumFractionDigits:3,maximumFractionDigits:3});
+    const refs=add(body,'div','','cashLine');
+    if(filed){
+      add(refs,'strong','DART 연결 3개월 · '+data.sources.sales.published+' · 백만원');
+      for(const [key,label] of Object.entries({sales:'매출',cost:'매출원가',sga:'판관비',profit:'영업이익'})){
+        const r=data.sources[key],c=r.cell;
+        const a=link(refs,label+' '+c.raw,quarterCellUrl(r.q,r.section,c));
+        a.title='표 '+c.table+' · '+c.row+'행 '+c.col+'열';
+      }
+    }else{
+      const r=data.sources.sales;
+      link(refs,r.published+' 회사 실적 발표 첫 문단',r.url+'#:~:text='+encodeURIComponent(r.excerpt));
+      add(body,'p','억원 단위로 반올림된 발표값입니다. 원가율과 판관비 효과는 분기보고서가 확인되면 표시합니다.');
+    }
+    add(body,'p','실제 − 전망이 양수이면 실적이 전망보다 높았습니다. 아래 금액은 십억원 단위입니다.');
+    const gaps=predTable(body,['증권사 · 항목','실제','발표 전망','공통 모형','실제 − 전망','실제 − 모형','모형 − 전망']);
+    for(const item of data.reviews){
+      for(const [key,label] of [['sales','매출'],['profit','영업이익']]){
+        const g=item.gaps[key];
+        const row=predRow(gaps,[item.forecast.broker+' · '+label,fmt(data.actual[key]),'',fmt(g.modeled),
+          fmt(g.actual_minus_published),fmt(g.actual_minus_model),fmt(g.model_minus_published)]);
+        link(row.cells[2],fmt(g.published),inputHref(item.id,label));
+      }
+    }
+    add(body,'p','실제 − 전망 = (실제 − 모형) + (모형 − 전망). 각 항목을 반올림해 표시하므로 끝자리에 차이가 날 수 있습니다.','muted');
+    if(!filed)return;
+    const detail=add(body,'details','');
+    add(detail,'summary','공통 모형의 영업이익 오차 분해 · 십억원');
+    const effects=predTable(detail,['가격·출하 가정','매출 효과','원가율 효과','판관비 효과','실제 − 모형']);
+    for(const item of data.reviews){
+      const b=item.model_profit_bridge,e=b.effects;
+      predRow(effects,[item.forecast.broker,...[e.sales,e.cost_rate,e.sga,b.total].map(fmt)]);
+    }
+    add(detail,'p','모형의 매출총이익률로 매출 변화를 먼저 계산하고, 실제 매출에 원가율 차이를 적용한 뒤 판관비 차이를 더했습니다. 실제 제품별 가격과 출하량의 기여도는 확인되지 않았습니다.','muted');
+  }catch{
+    body.textContent='실적 근거나 계산을 검증할 수 없어 오차 표시를 보류했습니다.';
   }
 }
 

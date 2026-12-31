@@ -330,3 +330,14 @@ nav button.active{background:#125f5b;color:white;border-color:#125f5b}
 #research .brokerBridge td:last-child{background:#eef6f5;color:#07594f}
 #research .brokerBridge details td:last-child{background:transparent;color:inherit}
 @media(max-width:600px){#source a{display:block;float:none}#research section{min-height:0}#research .brokerBridge th{padding:6px 3px}}
+
+#research .brokerReview{grid-column:1/-1;min-height:0;min-width:0}
+.brokerReview table{min-width:710px;width:100%}
+#research .brokerReview td{text-align:right;white-space:nowrap}
+#research .brokerReview td:first-child{text-align:left}
+#research .brokerReview td:nth-child(5){background:#eef6f5;color:#07594f;font-weight:bold}
+.brokerReview a{color:#07594f;text-decoration:underline;text-underline-offset:3px}
+
+@media(max-width:760px){
+  #research .brokerReview :is(th,td):first-child{position:sticky;left:0;background:#f4f7fa;white-space:normal;width:104px;box-shadow:1px 0 #dae1e8}
+}

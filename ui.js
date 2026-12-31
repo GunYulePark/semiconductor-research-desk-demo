@@ -1809,7 +1809,11 @@ function displayPublic(data,impact,day,bar,left,right){
     link(row,feed.name,feed.source);
     if(feed.archive){
       const a=feed.archive;
-      add(row,'div','최근 과거 목록 대조 · '+a.start+' ~ '+a.end+' · '+a.total+'건','muted');
+      const checked=collectionStamp(a.checked);
+      if(checked.endsWith(' KST')&&a.end<checked.slice(0,10)&&checked.slice(0,10)<=day){
+        const listing=add(row,'div','공시 목록 '+a.start+' ~ '+a.end+' · '+a.total+'건','muted archiveCheck');
+        add(listing,'div','목록 대조 · '+checked);
+      }
     }
     if(feed.pending)add(row,'div','본문 대기 '+feed.pending+'건');
     const status=feed.error?'수집 오류 · 재시도 필요':feed.late?'최근 성공 후 '+(data.interval*2/60)+'분 초과':'마지막 수집 성공';

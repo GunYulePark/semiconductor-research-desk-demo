@@ -57,7 +57,16 @@ nav{margin:15px 2.4% -8px;display:flex;gap:8px}
 #simulation .total{background:#e1f4ef;font-weight:bold;color:#09665d}
 #simulation aside{background:#fff3dc;color:#82421c;padding:12px}
 #simulation img{width:100%}
-#modelSource a{float:right;color:#096c67}
+#baseSources a{display:inline-block;margin:3px 5px 3px 0;padding:6px 9px;border:1px solid #c7d9de;border-radius:7px;font-size:13px;color:#09665d;text-decoration:none}
+#baseSources a:hover,#baseSources a[aria-current]{background:#e1f4ef;border-color:#267573}
+#baseSources .muted{margin:12px 0 6px}
+#proof{scroll-margin-top:120px}
+#modelSource a{color:#096c67;font-weight:600}
+.inputTools{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+#modelSource iframe{display:block;width:100%;height:clamp(370px,39vw,520px);border:0;border-radius:9px}
+#modelSource .paper{margin-bottom:10px}
+#modelSource .paper table+table td:first-child{min-width:115px;max-width:160px;white-space:normal;overflow-wrap:anywhere}
+#modelSource .paper tr:has(#hit){background:#fff5dc}
 @media(max-width:1100px){#simulation{grid-template-columns:1fr 2fr}#proof{grid-column:1/-1}}
 #announcement:not(:empty){margin-top:8px;background:#f1f6fb;border-radius:6px;padding:8px 12px;font-size:13px}
 #announcement a{float:right;color:#096c67}

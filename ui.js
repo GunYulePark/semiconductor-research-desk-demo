@@ -711,12 +711,23 @@ function investmentReview(parent,body,original){
 ;
 const simulation=$('simulation');
 let modelRequest=0;
+let modelSelection=['ds','DRAM ASP'];
 const fields={dram_p:'DRAM 가격',dram_q:'DRAM 출하량',nand_p:'NAND 가격',nand_q:'NAND 출하량',cost_pp:'매출원가율',sga_delta:'판관비'};
 const amount=x=>Number(x).toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:2});
 $('model').onclick=()=>navigate('model');
 $('day').addEventListener('input',()=>{if(!simulation.hidden)setupModel();});
+const inputAnchors={
+  ds:{"DRAM ASP":"dram-asp","DRAM 출하":"dram-volume","NAND ASP":"nand-asp",
+      "NAND 출하":"nand-volume","매출":"sales","영업이익":"profit",
+      "DRAM 전기매출":"dram-base","NAND 전기매출":"nand-base","기타 매출":"other"},
+  dart:{"매출":"sales","매출원가":"cost","판관비":"sga"}
+};
+function inputHref(kind,label){
+  return './inputs.html#'+kind+'-'+inputAnchors[kind][label];
+}
 function setupModel(){
   simulation.replaceChildren();
+  modelSelection=['ds','DRAM ASP'];
   modelRequest++;
   if(rollingMenu(simulation))return;
   const params=add(simulation,'section','');
@@ -776,7 +787,7 @@ async function runScenario(){
     }
     predRow(body,['합계','',amount(delta['매출']),amount(delta['영업이익'])]);
     add(effects,'p','제품별 교차 매출 = 전기 매출 × 단가 조정률 × 출하 조정률. 이 금액에 기준 매출총이익률을 곱하면 교차 영업이익입니다. 원가율 교차 효과는 전체 매출 증감 × 원가율 조정률을 차감합니다.','muted');
-    add(effects,'p','원문은 왼쪽 입력 근거에서 확인합니다. 합계는 반올림 전 금액으로 계산합니다.','muted');
+    add(effects,'p','입력 근거에서 해당 원문 셀을 열 수 있습니다. 합계는 반올림 전 금액으로 계산합니다.','muted');
     add(result,'h3','변경 후 계산 근거');
     for(const [name,f] of Object.entries(changed.factors)){
       add(result,'div',name+'　'+amount(f.prior)+' × (1 + '+Number(f.p)+'%) × (1 + '+Number(f.q)+'%)');
@@ -786,25 +797,60 @@ async function runScenario(){
     add(result,'aside','기준 모형 − DS 전망　매출 '+amount(data.gaps['매출'])+' · 영업이익 '+amount(data.gaps['영업이익'])+' 십억원. 전기 원가율과 판관비를 유지한 내부 계산입니다. 차이를 특정 원인에 귀속하지 않습니다.');
     add(proof,'h2','입력 근거');
     const source=add(proof,'div','');source.id='modelSource';
-    add(refs,'div',ds.broker+' 추정 · '+ds.published,'muted');
-    for(const label of Object.keys(ds.values)){
-      if(label==='환율'||label==='DRAM 매출'||label==='NAND 매출')continue;
-      button(refs,label,()=>showSource(ds,label,req.day,source));
+    const choices=new Map();
+    function preview(kind,label,focus){
+      modelSelection=[kind,label];
+      const href=inputHref(kind,label);
+      source.replaceChildren();
+      for(const [url,anchor] of choices) {
+        if(url===href)anchor.setAttribute('aria-current','true');
+        else anchor.removeAttribute('aria-current');
+      }
+      const bar=add(source,'div','','inputTools');
+      const report=kind==='ds';
+      const f=report?ds.values[label]:previous[label];
+      if(report){
+        const table=f.bbox[1]<220?3:4;
+        add(bar,'strong',ds.broker+' · '+f.page+'쪽 표 '+table+' · '+label);
+        const frame=add(source,'iframe','');
+        frame.title=label+' 원문 위치';
+        frame.referrerPolicy='no-referrer';
+        frame.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');
+        frame.src=href;
+      }else{
+        const paper=add(source,'div','','paper');
+        paper.innerHTML=f.html;
+        if(f.metric!==label||f.period!=='3개월'||f.end!=='2024-06-30'||f.scope!=='연결'||!checkedCell(paper,f)){
+          source.replaceChildren();
+          add(source,'p','공시 셀을 검증하지 못해 표시를 보류합니다.');
+          return;
+        }
+        add(bar,'strong',f.kind+' · 연결 3개월 · '+label);
+        const hit=paper.querySelector('#hit');
+        requestAnimationFrame(()=>{
+          paper.scrollTop=hit.getBoundingClientRect().top-paper.getBoundingClientRect().top-paper.clientHeight/2;
+          paper.scrollLeft=hit.getBoundingClientRect().left-paper.getBoundingClientRect().left-paper.clientWidth/2;
+        });
+        link(source,'DART 해당 절',f.url+'#:~:text='+encodeURIComponent(f.raw));
+      }
+      link(bar,'이 셀 새 탭에서 열기',href);
+      if(focus&&window.innerWidth<=1100)proof.scrollIntoView({block:'start'});
     }
-    add(refs,'div','연결 반기보고서 · 2분기 3개월','muted');
-    for(const [label,f] of Object.entries(previous)){
-      button(refs,label,()=>{
-        source.replaceChildren();
-        add(source,'strong',f.row_name+' · '+f.raw+' '+f.unit);
-        const a=add(source,'a','DART ↗');a.href=f.url;a.target='_blank';a.rel='noreferrer';
-        add(source,'p',f.published+' 공개 · '+f.col_name+' · 백만원 ÷ 1,000 = 십억원','muted');
-        add(source,'div','','paper').innerHTML=f.html;
-        source.querySelector('#hit').scrollIntoView({block:'nearest'});
-      });
+    for(const [kind,heading] of [['ds',ds.broker+' 추정 · '+ds.published],['dart','연결 반기보고서 · 2분기 3개월']]){
+      add(refs,'div',heading,'muted');
+      for(const label of Object.keys(inputAnchors[kind])){
+        const a=add(refs,'a',label);
+        a.href=inputHref(kind,label);
+        a.onclick=e=>{
+          if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+          e.preventDefault();preview(kind,label,true);
+        };
+        choices.set(a.getAttribute('href'),a);
+      }
     }
     add(proof,'p','전기 연결 매출원가 ÷ 매출 = 기준 원가율 '+amount(base.rate)+'%. 판관비는 전기 금액을 사용했습니다.');
     if(ds.warning)add(proof,'aside',ds.warning);
-    showSource(ds,'DRAM ASP',req.day,source);
+    preview(...modelSelection,false);
     
   }catch{if(id===modelRequest)add(result,'p','모형 조회에 실패했습니다.');}
 }

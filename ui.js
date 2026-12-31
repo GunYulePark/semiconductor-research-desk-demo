@@ -1167,6 +1167,11 @@ async function loadWatch(mode){
         add(d,'summary',g.title+' · '+g.posts.length+'건');
         for(const post of g.posts){
           const entry=add(d,'div','','filing');
+          const proof=post.paragraph;
+          if(proof?.automatic_use===false&&proof.url?.startsWith(post.link+'#:~:text=')){
+            link(entry,'확인한 문단으로 이동',proof.url);
+            add(entry,'div','문단 확인 '+collectionStamp(proof.checked_at)+' · 실적 가정 미반영','muted');
+          }
           link(entry,collectionStamp(post.published),post.link);
           add(entry,'div',post.guid+' · 수집 '+collectionStamp(post.collected),'muted');
         }

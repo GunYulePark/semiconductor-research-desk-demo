@@ -1891,6 +1891,15 @@ const verification=$('verification');
 let evaluationTicket=0;
 $('verify').onclick=()=>navigate('verify');
 $('day').addEventListener('input',()=>{if(!verification.hidden)showVerification();});
+function verificationTime(parent,ref){
+  const t=ref.timing;
+  if(!t||t.basis!=='published'||t.timezone!=='Asia/Seoul'){
+    add(parent,'p','공개 시각과 원문 확보 시각 미확인','muted verificationTime');
+    return;
+  }
+  const published=t.precision==='second'?collectionStamp(t.published_at):ref.published+' (시각 미확인)';
+  add(parent,'p','공개 '+published+' · 원문 확보 '+collectionStamp(t.collected),'muted verificationTime');
+}
 function verificationLink(row){
   const a=row.actual;
   let text=a.conversion;
@@ -1958,6 +1967,7 @@ async function showVerification(focus){
       add(left,'p','기준일까지 공개된 사전 전망 자료가 없습니다.');
       add(right,'p','공개 전에는 실적과 검토 결과를 표시하지 않습니다.');return;
     }
+    add(left,'p','한국 시각으로 기준일 종료 시점까지 공개된 자료를 사후 대조합니다. 장중에 확인할 수 있었던 정보와 다를 수 있습니다.','muted');
     const firstResult=data.rows.find(r=>r.group==='손익'&&r.actual);
     add(left,'p',firstResult?'실적 기준 · '+firstResult.actual.source+' · '+firstResult.actual.published:'발표 실적 미확인 · 사전 전망만 표시합니다.','muted');
     function inspect(row,tr){
@@ -1967,6 +1977,7 @@ async function showVerification(focus){
       const f=row.source;
       const href=inputHref(row.key.split('-')[0],row.metric);
       link(right,'사전 전망 원문 위치 · '+f.published+' · '+f.page+'쪽',href);
+      verificationTime(right,f);
       add(right,'p',f.value+' '+f.unit+(row.group==='손익'?' × 10 = '+formatValue(row.expected)+'억 원':''));
       const frame=add(right,'iframe','');
       frame.title=f.broker+' '+row.metric+' 전망 원문';
@@ -1978,6 +1989,7 @@ async function showVerification(focus){
         const amount=row.group==='손익';
         const target=a.source==='DART 연결 분기보고서'?'공시 셀':'원문 문단';
         link(right,a.source+' · '+a.published+' · '+row.metric+' '+target,verificationLink(row));
+        verificationTime(right,a);
         const value=amount?formatValue(a.value)+'억 원':'전분기 대비 '+a.value+' · 변화 폭 미검증';
         const formula=a.source==='DART 연결 분기보고서'?a.conversion+' = ':'';
         add(right,'p',formula+value,'actualResult');

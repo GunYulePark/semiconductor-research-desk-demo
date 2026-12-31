@@ -898,8 +898,11 @@ const inputAnchors={
       "DRAM 전기매출":"dram-base","NAND 전기매출":"nand-base","기타 매출":"other"},
   dart:{"매출":"sales","매출원가":"cost","판관비":"sga"}
 };
+function inputTarget(kind,slug){
+  return './inputs.html#'+kind+'-'+slug;
+}
 function inputHref(kind,label){
-  return './inputs.html#'+kind+'-'+inputAnchors[kind==='kyobo'?'ds':kind][label];
+  return inputTarget(kind,inputAnchors[kind==='kyobo'?'ds':kind][label]);
 }
 function setupModel(){
   simulation.replaceChildren();
@@ -2000,7 +2003,16 @@ async function loadSectors(){
         if(item.cautions?.length)add(card,'aside','판단 보류 · '+item.cautions.join(' / '));
         add(card,'blockquote',item.excerpt);
         if(item.warning)add(card,'aside',item.warning);
-        link(card,'원문 열기',item.url);
+        const report=/^(ds|kyobo)-(.+)$/.exec(item.key);
+        if(report){
+          const [,broker,label]=report;
+          const extra={'환율':'fx','DRAM 매출':'dram-sales','NAND 매출':'nand-sales',supply:'supply'};
+          const slug=inputAnchors.ds[label]||(broker==='ds'&&extra[label]);
+          if(slug)link(card,'원문 위치 보기 · 경량 HTML',inputTarget(broker,slug));
+          else add(card,'aside','검수된 원문 위치 없음');
+        }else if(item.key==='earnings'){
+          link(card,'회사 발표 문단 열기',item.url+'#:~:text='+encodeURIComponent(item.excerpt));
+        }else link(card,'원문 열기',item.url);
         add(card,'p',item.locator,'muted');
         const proof=add(card,'details','');
         add(proof,'summary','공개 '+item.published+' · 국내 사용 '+item.available);

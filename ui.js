@@ -276,6 +276,7 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
     if(q.forecast_only)$('state').textContent='증권사 추정 · 실제값 제외';
     for(const item of history){
       const line=add(timeline,'div','','entry');
+      if(contractLinks(line,item,item.detail,item.published+' · '+item.source+' · '+item.kind))continue;
       const a=add(line,'a',item.published+' · '+item.source+' · '+item.kind+' ↗');
       const call=item.url==='https://www.fnnews.com/news/202407250919210691'&&
         ['DRAM','NAND'].includes(item.product)&&item.target&&item.detail.endsWith('“'+item.target+'”');
@@ -1058,14 +1059,36 @@ $('coverage').onclick=()=>navigate('coverage');
 $('day').addEventListener('input',()=>{if(!graph.hidden)loadRelations();});
 function watchButton(){}
 function citation(parent,item){
-  const a=add(parent,'a',item.issuer+' · '+item.published+' · '+item.kind+' ↗');
-  a.href=item.url;a.rel='noreferrer';a.target='_blank';
-  const quote=add(parent,'blockquote','');
-  for(const line of item.excerpt)add(quote,'div',line);
+  const heading=item.issuer+' · '+item.published+' · '+item.kind;
+  if(!contractLinks(parent,item,item.excerpt.join(' / '),heading)){
+    link(parent,heading,item.url);
+    const quote=add(parent,'blockquote','');
+    for(const line of item.excerpt)add(quote,'div',line);
+  }
   const details=add(parent,'details','');
   add(details,'summary',item.locator);
   add(details,'p',item.sha256?'수집 원문 SHA-256 '+item.sha256:'기사 제목 직접 대조 · 원본 파일 미보관','muted');
   if(item.receipt)add(details,'p','접수번호 '+item.receipt+' · 본문 '+item.version);
+}
+function contractLinks(parent,item,excerpt,heading){
+  const url='https://dart.fss.or.kr/report/viewer.do?rcpNo=20240607800056&dcmNo=9979402&eleId=0&offset=0&length=0&dtd=HTML';
+  if(item.url!==url)return false;
+  const cells=[
+    ['계약명 · DUAL TC BONDER GRIFFIN',"DUAL TC BONDER GRIFFIN' 장비 수주",2],
+    ['계약상대 · SK하이닉스','SK하이닉스(SK Hynix Inc.)',7],
+    ['시작일 · 2024-06-07','2024-06-07',10],
+    ['종료일 · 2024-12-02','2024-12-02',11]
+  ];
+  if(!cells.every(([,text])=>excerpt.includes(text))){
+    add(parent,'aside','계약 표 검수 필요 · 위치 연결 보류');
+    return true;
+  }
+  const group=add(parent,'div','','contractLinks');
+  add(group,'div',heading+' · DART 표 1','muted');
+  for(const [label,text,row] of cells){
+    link(add(group,'div',''),label+' · '+row+'행',dartPosition(url,text));
+  }
+  return true;
 }
 async function loadRelations(){
   const v=++relationVersion,day=$('day').value;
@@ -1327,8 +1350,10 @@ function displayPublic(data,impact,day,bar,left,right){
   add(right,'h2','장비 공시와 전망 연결');
   add(right,'p','RSS 목록과 별도로 검수해 둔 계약 및 증권사 보고서입니다.','muted');
   if(!impact){add(right,'p','조회 가능한 관련 문장이 없습니다.');return;}
-  link(right,impact.contract.issuer+' · '+impact.contract.published+' 원공시',impact.contract.url);
-  add(right,'blockquote',impact.contract.excerpt.join(' / '));
+  const heading=impact.contract.issuer+' · '+impact.contract.published+' 원공시';
+  if(!contractLinks(right,impact.contract,impact.contract.excerpt.join(' / '),heading)){
+    link(right,heading,impact.contract.url);
+  }
   add(right,'p',impact.kind);
   supplyLink(right,impact);
   add(right,'p',impact.period+'에 계약기간과 공급 전망 시점이 겹칩니다. HBM 제품군까지 일치하지만 특정 장비가 해당 제품에 사용된다는 근거는 없습니다.');
@@ -1660,6 +1685,7 @@ async function loadBrief(){
           supplyLink(card,i);
           continue;
         }
+        if(contractLinks(card,i,i.quote,i.source+' · '+i.published))continue;
         const url=i.url==='https://news.skhynix.co.kr/3q-2024-business-results/'?
           i.url+'#:~:text='+encodeURIComponent(i.quote):i.url;
         link(card,i.source+' · '+i.published,url);
@@ -2070,7 +2096,8 @@ async function loadSectors(){
         add(card,'strong',item.issuer+' · '+item.kind);
         add(card,'div',item.title);
         if(item.cautions?.length)add(card,'aside','판단 보류 · '+item.cautions.join(' / '));
-        add(card,'blockquote',item.excerpt);
+        const contract=contractLinks(card,item,item.excerpt,item.issuer+' · '+item.published);
+        if(!contract&&item.excerpt)add(card,'blockquote',item.excerpt);
         if(item.warning)add(card,'aside',item.warning);
         const report=/^(ds|kyobo)-(.+)$/.exec(item.key);
         if(report){
@@ -2081,7 +2108,7 @@ async function loadSectors(){
           else add(card,'aside','검수된 원문 위치 없음');
         }else if(item.key==='earnings'){
           link(card,'회사 발표 문단 열기',item.url+'#:~:text='+encodeURIComponent(item.excerpt));
-        }else link(card,'원문 열기',item.url);
+        }else if(!contract)link(card,'원문 열기',item.url);
         add(card,'p',item.locator,'muted');
         const proof=add(card,'details','');
         add(proof,'summary','공개 '+item.published+' · 국내 사용 '+item.available);

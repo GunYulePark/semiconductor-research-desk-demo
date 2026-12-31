@@ -58,12 +58,19 @@ def run_browser(path,payload):
     if path=="/query":
         answers=NS(**{**defaults,**params.get("answers",{})})
         return query(NS(day=day,scope=params.get("scope","연결"),text=params["text"],answers=answers))
-    if path=="/quarters/cash":
+    if path in ("/quarters/cash","/quarters/cash-review"):
         q=params.get("anchor_q")
-        if set(params)!={"anchor_q"} or not isinstance(q,str) or not re.fullmatch(r"[0-9]{4}Q[1-4]",q):
+        review=path=="/quarters/cash-review"
+        keys={"anchor_q","review_day","horizon"} if review else {"anchor_q"}
+        if set(params)!=keys or not isinstance(q,str) or not re.fullmatch(r"[0-9]{4}Q[1-4]",q):
             raise ValueError("기준 분기를 확인하세요.")
-        rows=visible(data["quarters"],day)
-        payments=derive_payments(rows,visible(data["purchases"],day))
+        if review and not isinstance(params["review_day"],str):
+            raise ValueError("결과 확인일을 확인하세요.")
+        cutoff=date.fromisoformat(params["review_day"]) if review else day
+        rows=visible(data["quarters"],cutoff)
+        payments=derive_payments(rows,visible(data["purchases"],cutoff))
+        if review:
+            return cash_review(rows,payments,day,q,cutoff,params["horizon"])
         return cash_anchor(rows,payments,day,q)
     if path in ("/quarters/scenario","/quarters/compare","/quarters/investment"):
         if path=="/quarters/investment":
@@ -855,6 +862,30 @@ def cash_anchor(rows, payments, day, anchor_q):
     if flow > 0 or actual['cash_flow'] != flow or actual['paid'] != -flow:
         raise ValueError('지급액 산식 불일치')
     return dict(available=True, day=day, anchor_q=anchor_q, actual=actual, mode='historical_cash_only', applied_to_projection=False)
+
+def cash_review(rows, payments, day, anchor_q, review_day, horizon):
+    """Return only the reported payments for the original projection window."""
+    if review_day < day or type(horizon) is not int or (not 1 <= horizon <= 4):
+        raise ValueError('결과 확인일 또는 분기 수를 확인하세요.')
+    visible = [r for r in rows if r['published'] <= day.isoformat()]
+    if not visible or visible[-1]['q'] != anchor_q:
+        return dict(available=False)
+    known = {r['q']: r for r in rows if r['published'] <= review_day.isoformat()}
+    result = []
+    q = anchor_q
+    for _ in range(horizon):
+        q = next_quarter(q)
+        statement = known.get(q)
+        actual = None
+        if statement:
+            published = date.fromisoformat(statement['published'])
+            if published <= day:
+                raise ValueError('지급 공시일 확인 필요')
+            match = cash_anchor(rows, payments, published, q)
+            if match['available']:
+                actual = match['actual']
+        result.append(dict(q=q, actual=actual, status='reported' if actual else 'unavailable'))
+    return dict(available=True, day=day, review_day=review_day, anchor_q=anchor_q, mode='historical_cash_only', rows=result)
 
 def project(rows, day, steps):
     if not 1 <= len(steps) <= 4:

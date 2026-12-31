@@ -529,17 +529,49 @@ async function rollingCash(parent,day,anchor_q,cache){
     const r=data.actual;
     box.replaceChildren();
     add(box,'strong',anchor_q+' 유형자산 취득 · 실제 지급액 '+r.paid.toLocaleString('ko-KR')+'백만원');
-    add(box,'p',r.sources.length===1?'1분기 연결 현금흐름표의 지급액입니다.':'당기 누적에서 직전 분기 누적을 뺀 지급액입니다. 괄호는 현금 유출입니다.');
-    for(const [i,ref] of r.sources.entries()){
-      const c=ref.cell,line=add(box,'div','','cashLine');
-      link(line,(i?'차감 · ':'')+ref.q+' 누적 '+c.raw+' 원문',ref.link);
-      add(line,'small',ref.published+' 공시 · 표 '+c.table+' / '+c.row+'행 '+c.col+'열');
-    }
-    add(box,'small','금액으로 이동하지 않으면 열린 DART 절에서 괄호 안 숫자를 검색하세요.','muted');
+    cashLinks(box,r);
     add(box,'p','공시일 기준으로 재구성한 연결 실적입니다. 모의 손익과 신규 투자 지급 일정에는 반영하지 않습니다.','muted');
   }catch{
     delete cache[key];
     box.textContent='지급액 원문을 확인하지 못했습니다. 손익 모의 계산은 유지됩니다.';
+  }
+}
+function cashLinks(box,r){
+  add(box,'p',r.sources.length===1?'1분기 연결 현금흐름표의 지급액입니다.':'당기 누적에서 직전 분기 누적을 뺀 지급액입니다. 괄호는 현금 유출입니다.');
+  for(const [i,ref] of r.sources.entries()){
+    const c=ref.cell,line=add(box,'div','','cashLine');
+    link(line,(i?'차감 · ':'')+ref.q+' 누적 '+c.raw+' 원문',ref.link);
+    add(line,'small',ref.published+' 공시 · 표 '+c.table+' / '+c.row+'행 '+c.col+'열');
+  }
+  add(box,'small','금액으로 이동하지 않으면 열린 DART 절에서 괄호 안 숫자를 검색하세요.','muted');
+}
+async function showReviewedCash(area,result){
+  const host=add(area,'section','','cashReview');
+  add(host,'h3','유형자산 취득 · 실제 지급액');
+  add(host,'p','연결 현금흐름표 기준입니다. 개별 투자안과 범위가 달라 예측 오차를 계산하지 않습니다.','muted');
+  const body=add(host,'div','지급 근거 확인 중…');
+  const {day,anchor_q,review_day}=result;
+  const horizon=result.rows.length;
+  try{
+    const data=await fetchData('/quarters/cash-review',{day,anchor_q,review_day,horizon});
+    if(!host.isConnected)return;
+    if(!data.available||data.day!==day||data.anchor_q!==anchor_q||data.review_day!==review_day||
+       data.rows.length!==horizon||data.rows.some((r,i)=>r.q!==result.rows[i].q||
+       (r.actual&&(!result.rows[i].actual||r.actual.q!==r.q||r.actual.published>review_day)))){
+      throw Error('지급 근거 기준 불일치');
+    }
+    body.replaceChildren();
+    for(const {q,actual} of data.rows){
+      if(!actual){
+        add(body,'p',q+' · 확인일 기준 지급액 미확인','muted');
+        continue;
+      }
+      const card=add(body,'details','','reviewPayment');
+      add(card,'summary',q+' · '+actual.paid.toLocaleString('ko-KR')+'백만원 · 원문 보기');
+      cashLinks(card,actual);
+    }
+  }catch{
+    body.textContent='지급액 근거를 확인하지 못했습니다. 손익 비교 결과는 유지됩니다.';
   }
 }
 function rollingSources(parent,sources,caption="기준 공시 및 원문 셀"){
@@ -626,6 +658,7 @@ function rollingReview(parent,day,steps){
         }else add(detail,'p',bridge.reason);
         rollingSources(area,row.sources,row.q+' 실제 공시 및 원문 셀');
       }
+      showReviewedCash(area,result);
     }catch{if(call===version)add(area,'aside','결과 비교 실패 · 기준일과 자료를 확인하세요.');}
   });
 }

@@ -2,7 +2,7 @@
 import json
 import re
 from calendar import monthrange
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from types import SimpleNamespace as NS
 from math import sqrt
@@ -51,6 +51,8 @@ def Scenario(day,**values):
 def run_browser(path,payload):
     params=json.loads(payload)
     day=date.fromisoformat(params.pop("day"))
+    if path=="/interim":
+        return interim_result(day, params.get("basis","collected"), data["interim"])
     if path=="/evidence/search":
         docs=[doc for doc in data["sources"] if doc["available"]<=day.isoformat()]
         scoped=reviewed_scope(docs,params["text"])
@@ -1066,6 +1068,29 @@ def derive_payments(base, visible):
             raise ValueError('원문 수집 시각대 확인 필요')
         output.append(dict(q=q, issuer='SK하이닉스', scope='연결', unit='백만원', metric=LABEL, period='3개월', cash_flow=flow, paid=-flow, published=row['published'], basis='filing_date_reconstruction', last_source_collected=max(times).astimezone(timezone.utc).isoformat(), method='reported' if len(sources) == 1 else 'ytd_less_prior_ytd', sources=sources))
     return output
+
+KST = timezone(timedelta(hours=9))
+
+def collected_at(value):
+    instant = datetime.fromisoformat(value)
+    if instant.tzinfo is None:
+        raise ValueError('원문 확보 시간대 누락')
+    return instant.astimezone(KST)
+
+def interim_result(day, basis, rows):
+    """Filter the reviewed snapshot at KST day end, including prior-payment dependencies."""
+    if type(day) is not date or basis not in ('published', 'collected'):
+        raise ValueError('조회일 또는 기준 오류')
+    items = []
+    for row in rows:
+        if date.fromisoformat(row['published']) > day:
+            break
+        if basis == 'collected' and collected_at(row['collected']).date() > day:
+            break
+        if row['paid_sources'] != [row['q']] + ([items[-1]['q']] if items else []):
+            raise ValueError('유형자산 지급 근거 순서 불일치')
+        items.append(row)
+    return dict(day=day.isoformat(), basis=basis, precision='day', timezone='Asia/Seoul', issuer='SK하이닉스', unit='백만원', scope='연결', rows=items)
 
 def release_notice(q, day):
     quarter_end = f'{q[:4]}-' + ('03-31', '06-30', '09-30', '12-31')[int(q[-1]) - 1]

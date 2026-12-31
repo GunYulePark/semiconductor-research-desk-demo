@@ -285,11 +285,18 @@ def financial_wording(text, stock):
     Consume once from left to right. Unknown qualifiers must not inherit the
     default issuer. Avoid nested regex repetition over free-form memo text.
     """
-    pattern = 'sk하이닉스|하이닉스|skhynix|000660|연결|별도|개별|전사|기준|공시|실제|발표액?|확정|실적|이번|직전|지난해|지난|작년|재작년|올해|금년|분기말|분기|기말|누적|누계|당분기|3개월|(?:fy)?(?:20)?[0-9]{2}년?|[1-4]q|q[1-4]|[1-4](?=분기)|fy(?=[0-9])|계획이아닌|목표가아닌|계획말고|목표말고|수준|금액|얼마(?:였나요|인가요|였습니까|입니까|야)?|규모|볼까요|확인|조회|검토|부탁합니다|부탁드립니다|알고|싶습니다|하고|합니다|해주세요|보여주세요|알려주세요|입니다|했습니다|됐습니다|었습니다|었어요|었다고|어요|다고|들었습니다|[은는이가의을를요말.?,？]'
+    text = re.sub('(?:얼마나?(?:나왔|됐|되었)(?:나요|습니까|죠)|(?:설명|확인|정리|조회)(?:해주시겠어요|해주세요|부탁드립니다|부탁합니다)|궁금합니다|궁금해요|뭔지요|무엇인가요|어떻게되나요|보죠|여쭙습니다|알려주시겠어요|보고싶어요|짚어주세요)[.?,？]*$', '', text)
+    if stock:
+        text = re.sub('(?<=재고)(?:가|는)?(?:부담(?:이|은)?완화|소진|가벼워졌)(?:가|이|은|는|다는건)?', '정상화', text)
+        text = re.sub('(?<=정상화)(?:평가손실(?:축소|감소)|생산조절|감산)(?:와|과)?(?:관계가있습니까|때문인가요|덕분입니까|영향인가요)[?？.]*$', '', text)
+        text = re.sub('(?<=고객)창고(?:얘기|이야기)?(?:입니다)?[?？.]*$', '', text)
+    else:
+        text = re.sub('(?<=영업이익)(?:을볼때|에|중)?(?:비경상|일회성)(?:요인|항목)(?:이|은)?(?:있었나요|있나요|있었습니까)[?？.]*$', '', text)
+    pattern = 'sk하이닉스|하이닉스|skhynix|000660|연결|별도|개별|전사|기준(?:으로)?|공시|실제|발표[액치]?|확정|실적|이번|직전|지난해|지난|작년|재작년|올해|금년|분기말|분기까지(?=누계|누적)|분기|기말|누적(?:으로)?|누계로?|당분기|3개월|(?:fy)?(?:20)?[0-9]{2}년?|[1-4]q|q[1-4]|[1-4](?=분기)|fy(?=[0-9])|계획이아닌|목표가아닌|계획말고|목표말고|수준|금액|얼마(?:였나요|인가요|였습니까|입니까|야)?|수치|규모|볼까요|확인|조회|검토|부탁합니다|부탁드립니다|알고|싶습니다|하고|합니다|해주세요|보여주세요|알려주세요|입니다|했습니다|됐습니다|었습니다|었어요|었다고|어요|다고|들었습니다|[은는이가의을를요말.?,？]'
     if stock:
         pattern += '|재고자산|재고|인벤토리|inventory|장부금액|장부가|잔액|자사|당사|우리회사|고객사?|거래처|수량|물량|개수|정상화|증가|감소|늘|줄|출하|와|과'
     else:
-        pattern += '|매출원가|매출액?|외형|revenue|sales|cogs|판관비|판매비와관리비|영업이익|영업손익|operatingprofit|전망치?|예상치?|추정치?|forecast|estimate|e(?=매출|영업|판관|revenue|sales)|변동|반등'
+        pattern += '|매출원가|매출액?|외형|revenue|sales|cogs|판관비|판매비와관리비|영업이익|영업손익|operatingprofit|전망치?|예상치?|추정치?|forecast|estimate|e(?=매출|영업|판관|revenue|sales)|변동|반등|늘어난|줄어든|주된|추이|배경|요인|전제|동인'
         if re.search('전망|추정|예상|forecast|estimate', text):
             pattern += '|교보증권|ds투자증권'
     token = re.compile(pattern)
@@ -301,7 +308,28 @@ def financial_wording(text, stock):
         pos = match.end()
     return True
 
+def financial_phrasing(text):
+    """Normalize explicit calendar quarters and unambiguous income wording."""
+    if not re.search('매출|판관비|영업이익|영업익|영업손익|판매비와관리비|revenue|sales|cogs', text, re.I):
+        return text
+
+    def calendar_span(m):
+        first, last = (int(m[1]), int(m[2]))
+        if first not in (1, 4, 7, 10) or last != first + 2:
+            return m[0]
+        return f'{last // 3}분기 3개월'
+    text = re.sub('(?<![0-9.])(\\d{1,2})\\s*월?\\s*[~∼〜–-]\\s*(\\d{1,2})\\s*월(?!\\s*별)', calendar_span, text)
+    text = re.sub('석\\s*달|세\\s*개월', '3개월', text)
+    text = re.sub('영업익(?![률율])', '영업이익', text)
+    text = re.sub('본사\\s*(?=별도)', '', text)
+    if len(re.findall('말고|아닌', text)) > 1:
+        return text
+    text = re.sub('(?:누적|누계)(?:이|가)?\\s*(?:말고|아닌)\\s*(?:당분기|분기만|3개월)(?:만)?', '3개월', text)
+    text = re.sub('(?:당분기|3개월)(?:이|가)?\\s*(?:말고|아닌)\\s*(누적|누계)(?:만)?', '\\1', text)
+    return text
+
 def interpret(text, day, scope):
+    text = financial_phrasing(text)
     s = re.sub('\\s+', '', text.lower())
     has = lambda pattern: bool(re.search(pattern, s))
     products = [name for name, pattern in (('DRAM', 'dram|디램|d램'), ('NAND', 'nand|낸드'), ('HBM', 'hbm')) if has(pattern)]
@@ -375,6 +403,9 @@ def interpret(text, day, scope):
         conflict = '하나의 분기와 연도를 지정해 주세요.'
     elif len(quarters) > 1 or len(set(years)) > 1 or (year and has('내년|차년|올해|작년|익년|지난해|전년|금년|다음해')):
         conflict = '조회할 연도와 분기를 하나만 지정해 주세요.'
+    elif volume and has('실제|실적') and has('증가분|감소분|증감액'):
+        conflict = '실제 출하 변화를 비교한 기간은 언제이며 고객의 최종 판매와 같은 방향인가요?'
+        clarification_reason = '실제 출하 증감분을 확인할 직접 근거가 없습니다. 과거 계획이나 증권사 추정으로 대체하지 않습니다.'
     elif re.search('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치', checks):
         conflict = '요청한 세부 지표나 기간의 직접 근거가 없습니다. 조회 대상을 구체화해 주세요.'
     if not conflict and (not unsupported) and (not ambiguous) and (not qualitative) and (metric != '미등록') and (stock or (y == 2024 and k in (2, 3))) and (not financial_wording(s, stock)):
@@ -400,9 +431,10 @@ def interpret(text, day, scope):
     if metric == '미등록':
         label = '기간 미확인'
     forecast_only = metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정|[1-4]q(?:20)?\\d{2}e|q[1-4]e|forecast|estimate')
-    direction = re.search('증가|늘었|늘어|늘고|쌓였|쌓이|확대|상승|감소|줄었|줄어|줄고|축소|하락', s)
-    rising = bool(stock and direction and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
-    trend = ('증가' if rising else '감소' if direction else '정상화' if '정상화' in s else '') if stock else ''
+    direction = re.search('재고(?:가|는)?(?:정상화|부담(?:이|은)?완화|소진|가벼워졌)|증가|늘었|늘어|늘고|쌓였|쌓이|확대|상승|감소|줄었|줄어|줄고|축소|하락', s)
+    conditional = bool(stock and direction and direction[0].startswith('재고'))
+    rising = bool(stock and direction and (not conditional) and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
+    trend = ('정상화' if conditional else '증가' if rising else '감소' if direction else '정상화' if '정상화' in s else '') if stock else ''
     return dict(metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, clarification_reason=clarification_reason, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
 
 def recommend(q, answers, facts):
@@ -637,6 +669,7 @@ def quarter_request(q, text, day):
     metric = q['metric']
     if metric not in ('매출', '매출원가', '판관비', '영업이익', '재고') or q['scope'] != '연결' or any((q.get(k) for k in ('unsupported', 'conflict', 'ambiguous', 'forecast_only', 'product', 'product_detail', 'inventory_unmatched'))) or (q['owner'] == '고객사') or (q['unit'] == '수량'):
         return None
+    text = financial_phrasing(text)
     s = re.sub('(?<!\\d)000660(?!\\d)', ' ', text.lower())
     s = re.sub('(?<![a-z0-9])q([1-4])\\s+(?:fy\\s*)?((?:20)?\\d\\d)(?!\\d|개월|월|일|%|억|원)', '\\2q\\1', s)
     s = re.sub('([1-4])\\s*분기\\s*((?:20)?\\d\\d)년', '\\2년\\1분기', s)
@@ -710,9 +743,12 @@ def query(req):
     q = interpret(req.text, req.day, req.scope)
     facts = []
     if q['metric'] == '재고':
-        q['owner'] = req.answers.owner or q['owner']
-        q['unit'] = req.answers.unit or q['unit']
-        q['inventory_unmatched'] = q['owner'] == '고객사' or q['unit'] == '수량'
+        mismatch = any((q[key] and getattr(req.answers, key) and (q[key] != getattr(req.answers, key)) for key in ('owner', 'unit')))
+        if mismatch and (not q['unsupported']):
+            q.update(unsupported=True, conflict='입력 발언과 선택한 재고 대상 또는 단위가 다릅니다. 어느 기준으로 확인할까요?', clarification_reason='자사 재고 장부금액과 고객사 재고 또는 물량을 혼용하지 않습니다.')
+        q['owner'] = q['owner'] or req.answers.owner
+        q['unit'] = q['unit'] or req.answers.unit
+        q['inventory_unmatched'] = mismatch or q['owner'] == '고객사' or q['unit'] == '수량'
     error = None
     try:
         facts = [connect(fact) for fact in search(db, q, req.day)]

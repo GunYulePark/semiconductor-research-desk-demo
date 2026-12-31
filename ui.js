@@ -219,7 +219,7 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
   if(announcement){
     const a=$('announcement');
     const link=add(a,'a','회사 발표 ↗');
-    link.href=announcement.url;link.target='_blank';link.rel='noreferrer';
+    link.href=announcement.url+'#:~:text='+encodeURIComponent(announcement.excerpt);link.target='_blank';link.rel='noreferrer';
     add(a,'strong',announcement.published+' · '+q.metric+' '+announcement.amount.toLocaleString('ko-KR')+'억 원');
     const d=add(a,'details','');
     add(d,'summary','회사 발표 원문 · 억 원 단위 · 별도 수치로 사용하지 않음');
@@ -266,7 +266,12 @@ function render({intent:q,facts,suggestion:s,announcement,history,quarter_eviden
     for(const item of history){
       const line=add(timeline,'div','','entry');
       const a=add(line,'a',item.published+' · '+item.source+' · '+item.kind+' ↗');
-      a.href=item.url;a.target='_blank';a.rel='noreferrer';
+      const broker=item.kind==='증권사 추정'&&({'DS투자증권':'ds','교보증권':'kyobo'})[item.source];
+      const label=q.metric==='출하'?q.product+' 출하':q.metric;
+      if(broker&&inputAnchors.ds[label])a.href=inputHref(broker,label);
+      else if(announcement&&item.url===announcement.url)a.href=$('announcement').querySelector('a').href;
+      else a.href=item.url;
+      a.target='_blank';a.rel='noreferrer';
       add(line,'div',item.detail,'muted');
     }
   }

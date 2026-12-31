@@ -1462,25 +1462,30 @@ function showCorrections(data,grid){
     add(box,'p','정정표의 전후 값을 직전 본문 및 해당 정정 본문과 대조합니다. 개별 납품일과 전체 계약 종료일을 구분합니다.','muted');
     for(const [i,row] of item.rows.entries()){
       const entry=add(box,'div','','filing');
-      link(entry,row.published+' · '+(i?'정정':'원공시')+' · '+row.receipt,row.url);
+      add(entry,'strong',row.published+' · '+(i?'정정':'원공시')+' · '+row.receipt);
+      const sources=add(entry,'div','','line');
+      link(sources,'계약금액 '+row.amount+'원',dartPosition(row.url,row.amount));
       if(i){
         const prev=item.rows[i-1];
-        link(entry,'직전 본문 '+prev.receipt,prev.url);
         const shift=row.days===0?'변동 없음':Math.abs(row.days)+'일 '+(row.days>0?'연장':'단축');
-        add(entry,'p','계약 종료일 '+prev.end+' → '+row.end+' · '+shift);
-        add(entry,'p','정정 사유 · '+row.reason);
+        const dates=add(entry,'p','계약 종료일 ');
+        link(dates,prev.end,dartPosition(prev.url,prev.end));
+        dates.append(' → ');
+        link(dates,row.end,dartPosition(row.url,row.end));
+        dates.append(' · '+shift);
+        link(sources,'정정 사유 · '+row.reason,dartPosition(row.url,row.reason));
         if(row.regrouped)add(entry,'aside','개별 납기 항목 구성이 달라 대응 관계는 수동 검토가 필요합니다.');
         for(const d of row.deliveries)add(entry,'p','표 2 동일 행 · '+d.label+' '+d.old+' → '+d.new+' ('+(d.days>0?'+':'')+d.days+'일)');
-        const change=add(entry,'details','');
-        add(change,'summary','표 2 · 정정 전후 원문과 조건 비교');
-        for(const [label,old,next] of row.changes){
-          add(change,'strong',label);
-          add(change,'p','정정 전　'+old);
-          add(change,'p','정정 후　'+next);
+        for(const [label] of row.changes){
+          const change=add(entry,'div','','line');
+          if(label.startsWith('9.')){
+            link(change,'표 2 · 개별 납기 정정 전후 원문',dartPosition(row.url,label));
+          }else{
+            link(change,'표 2 · 종료일 정정 전',dartPosition(row.url,prev.end));
+            link(change,'종료일 정정 후',dartPosition(row.url,row.end));
+          }
         }
-        add(change,'p','계약금액(원) '+prev.amount+' → '+row.amount);
-        add(change,'p','주요 조건 '+prev.terms+' → '+row.terms);
-      }else add(entry,'p','계약 종료일 '+row.end);
+      }else link(sources,'계약 종료일 '+row.end,dartPosition(row.url,row.end));
       add(entry,'p','본문 표 '+row.table+' · 항목 1, 2, 3, 5, 6, 9 · 문서 '+row.version,'muted');
     }
   }

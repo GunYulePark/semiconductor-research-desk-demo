@@ -486,8 +486,48 @@ def financial_wording(text, stock):
         pos = match.end()
     return True
 
+def loss_wording(text):
+    """Ask for the signed operating result, never infer a loss from the question."""
+    if not re.search('영업\\s*손실', text):
+        return (text, False)
+    return (re.sub('영업\\s*손실(?:\\s*규모)?', '영업손익', text), True)
+
+def quarter_phrasing(text):
+    """Keep an explicit year and distinguish quarter-only flows, YTD flows and balances."""
+    year = '(?<!\\d)((?:20)?2[1-6]년)\\s*'
+    text = re.sub(year + '첫\\s*분기', '\\1 1분기', text)
+    text = re.sub(year + '마지막\\s*분기', '\\1 4분기', text)
+    if not re.search('(?<!\\d)(?:20)?2[1-6]\\s*년?\\s*(?:[1-4]\\s*분기|[qQ][1-4])', text):
+        return text
+    quarter = '([1-4]\\s*분기|[qQ][1-4])'
+    text = re.sub(quarter + '에(?=\\s|$)', '\\1 ', text)
+    text = re.sub('(하이닉스)가\\s+(?=(?:20)?2[1-6]년)', '\\1 ', text)
+    text = re.sub('(재고(?:자산)?)\\s*잔액(?=\\s|[은는이가을를?？.]|$)', '\\1 금액', text)
+    if re.search('재고|인벤토리|inventory', text, re.I):
+        return text
+    text = re.sub(quarter + '\\s*까지\\s*(?:쌓인\\s*)?(?=누적|누계)', '\\1 ', text)
+    text = re.sub('(누적|누계)(?:으로|로)(?=\\s|$)', '\\1 ', text)
+    text = re.sub(quarter + '만(?:\\s*떼어\\s*보면)?(?=\\s|$)', '\\1 3개월 ', text)
+    text = re.sub('(?<!\\d)(?:석\\s*달|세\\s*개월|3\\s*개월)\\s*(?:간|동안)(?=\\s|$)', '3개월 ', text)
+    text = re.sub('(분기)\\s+올린\\s+(?=매출|영업이익)', '\\1 ', text)
+    return text
+
+def amount_wording(text):
+    """Remove a complete question ending only after a dated financial field."""
+    if not re.search('(?:[1-4]\\s*분기|[1-4]\\s*q|q\\s*[1-4])', text, re.I):
+        return text
+    text = re.sub('(판관비|판매비와\\s*관리비)\\s*합계(?=\\s|[은는이가을를?？.]|$)', '\\1', text)
+    text = re.sub('(판관비|판매비와\\s*관리비|영업이익|매출액?|매출원가)만\\s*따로(?=\\s*(?:알려|보여|확인))', '\\1 ', text)
+    text = re.sub('(영업이익|매출액?)(?:을|를)?\\s*얼마(?:나)?\\s*냈(?:어요|나요|습니까|죠)[?？.!]*\\s*$', '\\1', text)
+    if '잠정' in text:
+        text = re.sub('(매출액?|영업이익)\\s*발표\\s*(?:수치|금액)(?=\\s|[은는이가을를?？.]|$)', '\\1', text)
+    field = '(?:매출원가|매출액?|영업이익|영업손익|판관비|판매비와\\s*관리비|재고(?:자산)?(?:\\s*금액)?|지급액|지출액|지급금액|현금유출액?|누적|누계|당분기|3개월)'
+    request = '(?:얼마(?:(?:나\\s*(?:됐|나왔|되었)|였|이|로\\s*나왔)?(?:죠|나요|습니까)|예요|였어요)|얼마였는지\\s*궁금(?:해요|합니다)|궁금(?:해요|합니다)|어떻게\\s*되(?:죠|나요|는지요)|확인\\s*(?:부탁(?:해요|드립니다|합니다)|해\\s*(?:주세요|줘요?))|(?:알려|보여|짚어)\\s*(?:주시겠어요|줄래요|주세요|줘요?)|보고\\s*싶어요)'
+    return re.sub('(' + field + ')\\s*(?:[은는]|(?:[은는이가을를]\\s*)?(?:(?:좀\\s*)?' + request + '|요))[?？.!]*\\s*$', '\\1', text)
+
 def financial_phrasing(text):
     """Normalize explicit calendar quarters and unambiguous income wording."""
+    text = amount_wording(quarter_phrasing(text))
     if re.search('재고|인벤토리|inventory', text, re.I):
         return re.sub('(?<![\\d.])(0?[369]|12)\\s*월\\s*말(?!\\s*(?:고|부터|까지|경))', lambda m: f'{int(m[1]) // 3}분기 말', text)
     if not re.search('매출|판관비|영업이익|영업익|영업손익|판매비와관리비|revenue|sales|cogs', text, re.I):
@@ -941,6 +981,7 @@ def quarter_history(result):
     return records
 
 def cash_request(text, scope):
+    text = amount_wording(quarter_phrasing(text))
     s = re.sub('(?<!\\d)000660(?!\\d)', 'sk하이닉스', text.lower())
     s = re.sub('\\s+', '', s).rstrip('?？.')
     if not re.search('유형자산|capex|설비투자|(?:장비|asml|계약).*(?:지급|결제)', s):
@@ -963,7 +1004,11 @@ def cash_request(text, scope):
         return empty
     period = '누적' if periods and periods[0] in ('누적', '누계') else '3개월'
     rest = re.sub('3개월|당분기|누적|누계', '', rest)
-    if not re.fullmatch('유형자산(?:의)?취득(?:에따른|관련)?(?:(?:현금)?(?:지급액|지출액|지급금액|지급)|현금유출액?)', rest):
+    reported = '유형자산(?:의)?취득(?:에따른|관련)?(?:(?:현금)?(?:지급액|지출액|지급금액|지급)|현금유출액?)'
+    purchase = '유형자산(?:(?:의)?취득(?:으로|에)|을?(?:사는|취득하는|매입하는)데)'
+    spent = '(?:지급한|지출한|쓴)현금(?:은|이)?(?:얼마(?:였죠|죠|였어요)|궁금합니다)?'
+    question = '현금(?:을|으로)?얼마(?:나)?(?:썼|지급했|지출했)(?:나요|습니까|죠|어요)'
+    if not (re.fullmatch(reported, rest) or re.fullmatch(purchase + '(?:' + spent + '|' + question + ')', rest)):
         return empty
     return dict(state='request', q=q, period=period)
 
@@ -1045,7 +1090,7 @@ def payment_answer(req, q, request):
 def preliminary_answer(req, q):
     """Restrict explicit 2026 provisional requests to one reviewed three-month cell."""
     compact = re.sub('\\s+', '', req.text.lower())
-    text = re.sub('잠정\\s*(?:치|실적(?:\\s*중)?)?', ' ', req.text)
+    text = re.sub('잠정\\s*(?:치|실적(?:\\s*중)?)?', ' ', amount_wording(req.text))
     text = re.sub('공정\\s*공시', '공시', text)
     text = re.sub('(?:이|가)?\\s*(?:얼마였죠|나왔나요|알려줘|알려\\s*주시겠어요)\\s*[?？.]*\\s*$', '', text)
     args = quarter_request(q, text, req.day)
@@ -1081,8 +1126,11 @@ def preliminary_answer(req, q):
     return dict(intent=q, facts=[], announcement=None, history=items, quarter_evidence=None, quarter_error=error, inventory_comparison=None, preliminary_evidence=dict(state=state, source=ref), suggestion=interview.select(q, req.answers, primary, items, bool(ref), direct=range(len(items))))
 
 def query(req):
-    q = interpret(req.text, req.day, req.scope)
-    if '잠정' in req.text and ((q.get('end') or '').startswith('2026') or '2026' in req.text):
+    text, loss = loss_wording(req.text)
+    q = interpret(text, req.day, req.scope)
+    if loss and (q['metric'] != '영업이익' or q['scope'] != '연결' or q['forecast_only'] or ('잠정' in text)):
+        q.update(unsupported=True)
+    if not loss and '잠정' in req.text and ((q.get('end') or '').startswith('2026') or '2026' in req.text):
         return preliminary_answer(req, q)
     payment = cash_request(req.text, req.scope)
     if payment and (not q['unsupported']) and (q['metric'] == '미등록'):
@@ -1097,13 +1145,13 @@ def query(req):
         q['inventory_unmatched'] = mismatch or q['owner'] == '고객사' or q['unit'] == '수량'
     error = None
     try:
-        facts = [connect(fact) for fact in search(db, q, req.day)]
+        facts = [] if loss else [connect(fact) for fact in search(db, q, req.day)]
     except (ValueError, OSError, IndexError, KeyError, TypeError):
         error = '공시 원문 검수 필요'
     facts.sort(key=lambda f: f['period'] != q['preferred'])
-    announcement = None if error else release.lookup(q, req.day)
+    announcement = None if error or loss else release.lookup(q, req.day)
     extra = comparison = None
-    args = None if error or facts or announcement else quarter_request(q, req.text, req.day)
+    args = None if error or facts or announcement else quarter_request(q, text, req.day, allow_indexed=loss)
     if args:
         try:
             if args[0] in ('2026Q1', '2026Q2', '2026Q3'):
@@ -1113,6 +1161,9 @@ def query(req):
                 extra = quarter_evidence(quarter_costs.history(req.day), req.day, *args)
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             error = '분기 원문 검수 필요'
+    if loss and (not args or (extra and extra['value'] >= 0)):
+        extra = None
+        q.update(unsupported=True, conflict=q['conflict'] or '손실을 전제하지 않고 연결 영업손익을 확인할까요?', clarification_reason='정기 공시에서 해당 기간의 연결 영업손익이 음수인 경우에만 손실로 표시합니다.')
     if facts and q['metric'] == '재고' and (q['scope'] == '연결') and q['end'] and any((f['period'] == '전기말' for f in facts)):
         try:
             original = quarter_evidence(quarter_costs.history(req.day), req.day, q['end'][:4] + 'Q4', '재고', '기말')
@@ -1128,12 +1179,14 @@ def query(req):
             facts = []
     confirmed = bool(facts or announcement or extra)
     suggestion = recommend(q, req.answers, confirmed)
+    if loss and extra:
+        suggestion.update(hypothesis='영업손실 원인 확인', question='영업손실 중 일회성 비용과 반복되는 원가 부담을 나눠 설명해 주시겠어요?', reason='연결 영업손익의 음수 부호를 유지했습니다. 손실 원인은 추가 확인이 필요합니다.')
     if error:
         suggestion['reason'] = error + ' · 자료 검증에 실패해 금액을 표시하지 않습니다.'
     if announcement and (not facts):
         suggestion['reason'] = '현재 회사 실적 발표의 억 원 단위 수치만 확인됩니다. 세부 효과는 추가 확인이 필요합니다.'
     direct = []
-    items = [] if error else interview.history(q, req.day, facts, announcement, direct=direct)
+    items = [] if error or loss else interview.history(q, req.day, facts, announcement, direct=direct)
     if extra:
         direct.extend(range(len(items), len(items) + len(extra['sources'])))
         items.extend(quarter_history(extra))
@@ -1368,6 +1421,7 @@ def preliminary_result(day, basis, releases, regular):
 
 def filing_wording(text):
     """Strip only terminal requests. Preserve issuer, period, metric and scope tokens."""
+    text = amount_wording(text)
     return re.sub('(?:은|는|이|(?<!원)가|을|를|만)?\\s*(?:좀\\s*)?(?:알려\\s*(?:줘요?|주세요)|보여\\s*(?:줘요?|주세요)|확인\\s*(?:해\\s*(?:줘요?|주세요)|부탁(?:해요?|드립니다|합니다))|볼\\s*수\\s*있을까(?:요)?|얼마(?:야|였어(?:요)?|였나요|인가요|였습니까|입니까)?)\\s*[?？.!]*\\s*$', '', text).strip()
 
 def filing_period(text):
@@ -1388,6 +1442,7 @@ def filing_period(text):
     return text if re.search('누적|누계', text) else text + ' 누적'
 
 def filing_search(day, text, issuer, issuers):
+    text, loss = loss_wording(quarter_phrasing(text))
     compact = re.sub('\\s+', '', re.sub('(?<!\\d)000660(?!\\d)', 'sk하이닉스', text.lower()))
     if not re.search('202[1-6]|2[1-6]년|2[1-6]q[1-4]|[1-4]q2[1-6]', compact):
         return None
@@ -1433,6 +1488,8 @@ def filing_search(day, text, issuer, issuers):
         return result('unsupported')
     q, metric, span = args
     kind = {'2': '반기보고서', '4': '사업보고서'}.get(q[-1], '분기보고서')
+    if loss and (provisional or metric != '영업이익'):
+        return result('unsupported')
     if not provisional and qualifiers[0] not in ('정기보고서', kind):
         return result('document_mismatch')
     if cash:
@@ -1478,6 +1535,8 @@ def filing_search(day, text, issuer, issuers):
         if cell['link'] != target(q, row['section'], cell):
             raise ValueError('정기 공시 원문 위치 불일치')
         digest, ready = (row['section']['sha256'], report['collected'])
+    if loss and (evidence['value'] if evidence else cell['value']) >= 0:
+        return result('clarify')
     item = dict(key='cell-' + row['receipt'] + '-' + metric + '-' + span, issuer='SK하이닉스', kind='DART 연결 · ' + kind, title=q + ' ' + metric + ' ' + span, excerpt='', cell=cell, receipt=row['receipt'], url=cell['link'], unit='백만원', locator=f"표 {cell['table']} · {cell['row']}행 {cell['col']}열", published=row['published'], available=ready[:10], collected=ready, basis='published', digest=digest, digest_scope='원문', warning='잠정치 · 결산 시 변경 가능' if provisional else '', matches=[q, metric, kind], cautions=[], automatic_use=False)
     if evidence:
         item['evidence'] = evidence

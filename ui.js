@@ -1469,7 +1469,7 @@ async function runScenario(){
     }
   }
 }
-function scenarioReview(parent,req,model){
+function scenarioReview(parent,req,model,loadReview=cutoff=>fetchData('/scenario/review',{...req,review_day:cutoff})){
   const box=add(parent,'details','','scenarioReview');
   add(box,'summary','가정 변경 전후 · 실제 실적과 비교');
   add(box,'p','가정 기준일 '+req.day+' · 사후 모의 비교입니다. 당시 예측력을 평가하지 않습니다.');
@@ -1490,7 +1490,7 @@ function scenarioReview(parent,req,model){
     run.disabled=true;
     view.textContent='실적 근거 확인 중…';
     try{
-      const d=await fetchData('/scenario/review',{...req,review_day:cutoff});
+      const d=await loadReview(cutoff);
       if(id!==ticket||!box.isConnected)return;
       const state=cutoff<'2024-10-24'?'pending':cutoff<'2024-11-14'?'announced':'filed';
       if(!d.available||d.day!==req.day||d.review_day!==cutoff||d.state!==state||

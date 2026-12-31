@@ -2558,7 +2558,7 @@ function priceProof(issuer,stock,index,r,h){
   const rates=[...returns,returns[0]-returns[1]];
   const valid=items.every(([,code,meta],i)=>{
     const src=pricePositions[code];
-    return src&&src.digest===meta.sha256&&meta.url.includes('?symbol='+code+'&')&&
+    return src&&src.digest===meta.sha256&&meta.url==='https://fchart.stock.naver.com/sise.nhn?symbol='+code+'&timeframe=day&count=1600&requestType=0'&&
       src.positions[r.start]&&src.positions[r.finish]&&
       src.positions[r.finish][0]-src.positions[r.start][0]===Number(h)&&
       Number(r.opening[i])>0&&Number(r.closing[i])>0;
@@ -2567,20 +2567,24 @@ function priceProof(issuer,stock,index,r,h){
     add(box,'aside','일봉 판본·관측일·산식 재검수 필요');
     dialog.showModal();return;
   }
-  add(box,'p','네이버 일봉 수집본 · XML item의 data 속성에서 다섯 번째 값이 종가입니다. 항목과 행은 1부터 셉니다.','muted');
+  add(box,'p','종가를 누르면 네이버에서 해당 날짜의 일봉 한 건만 열립니다. data의 다섯 번째 값이 종가입니다. 항목과 행은 수집 당시 기준으로 1부터 세며 현재 제공 값은 다를 수 있습니다.','muted');
   for(const [i,[name,code,meta]] of items.entries()){
     const card=add(box,'section','');
     add(card,'h3',name+' · '+code);
     const body=predTable(card,['날짜','항목','XML 행','종가 '+(i?'(pt)':'(원)')]);
     for(const [day,value] of [[r.start,r.opening[i]],[r.finish,r.closing[i]]]){
       const [item,line]=pricePositions[code].positions[day];
-      predRow(body,[day,String(item),String(line),value]);
+      const cell=predRow(body,[day,String(item),String(line),'']).cells[3];
+      const stamp=day.replaceAll('-','');
+      const a=add(cell,'a',value);
+      a.href='https://fchart.stock.naver.com/sise.nhn?symbol='+code+'&timeframe=day&startTime='+stamp+'&endTime='+stamp+'&requestType=1';
+      a.target='_blank';a.rel='noreferrer';
+      a.setAttribute('aria-label',name+' '+day+' 종가 '+value+' · 일봉 원문 새 창');
     }
     add(card,'p','('+r.closing[i]+' ÷ '+r.opening[i]+' − 1) × 100 = '+returns[i].toFixed(6)+'%');
     const proof=add(card,'details','');
-    add(proof,'summary','수집 판본과 원자료');
+    add(proof,'summary','수집 판본 정보');
     add(proof,'p',meta.fetched+' · SHA-256 '+meta.sha256,'muted');
-    link(proof,'현재 전체 일봉 XML · 수집본과 다를 수 있음',meta.url);
   }
   add(box,'strong','초과수익률 '+rates[2].toFixed(6)+'%p');
   add(box,'p','종목 수익률에서 KOSPI 수익률을 반올림 전에 차감했습니다. 배당은 제외하며 조정 계수와 당시 제공 판본은 미확인입니다.','muted');
@@ -2670,10 +2674,9 @@ async function loadMarket(){
     add(study,'p','첫 반응 거래일 이전에 결과가 나온 과거 공시 최소 6건으로 기간별 재학습합니다. 과거 평균과 재고 증감액을 추가한 선형회귀를 동일 표본에서 비교합니다. 재고 원문은 지표 예측력의 분기별 입력에서 확인할 수 있습니다.');
     const src=add(study,'details','');
     add(src,'summary','시세와 장 마감 기준');
-    add(src,'p','네이버 일봉의 날짜별 다섯 번째 필드입니다. pykrx의 수정주가 경로와 같은 차트 계열을 사용합니다. 조정 계수와 당시 제공 판본은 별도로 확인하지 못했습니다.');
+    add(src,'p','수익률 표의 숫자를 누른 뒤 시작·종료 종가를 선택하면 해당 거래일의 네이버 원문을 볼 수 있습니다. pykrx의 수정주가 경로와 같은 차트 계열을 사용합니다. 조정 계수와 당시 제공 판본은 별도로 확인하지 못했습니다.');
     for(const [label,meta] of [['종목',data.stock],['지수',data.market]]){
-      link(src,label+' 시세',meta.url);
-      add(src,'p',meta.fetched+' · SHA-256 '+meta.sha256,'muted');
+      add(src,'p',label+' 시세 · '+meta.fetched+' · SHA-256 '+meta.sha256,'muted');
     }
     link(src,'pykrx 시세 처리 코드','https://github.com/sharebook-kr/pykrx/blob/master/pykrx/stock/stock_api.py');
     add(src,'br','');
@@ -2813,11 +2816,10 @@ function sectorProof(card,firm){
   }
   for(const event of firm.events)filingClockLinks(details,event);
   add(details,'h4','종가 대조 · 네이버 일봉의 날짜별 다섯 번째 필드');
-  add(details,'p','아래 표는 수집 당시의 시작·종료 종가입니다. 원자료 링크는 현재 제공되는 전체 일봉 XML이며 과거 수집본과 다를 수 있습니다.','muted');
+  add(details,'p','아래 표는 수집 당시의 시작·종료 종가입니다. 표의 숫자를 누른 뒤 종가를 선택하면 해당 거래일의 원문을 볼 수 있습니다.','muted');
   marketTable(details,firm.reactions,firm.name,firm.stock,firm.index);
   for(const [name,meta] of [[firm.name,firm.stock],['KOSPI',firm.index]]){
-    link(add(details,'p',''),name+' 일봉 XML',meta.url);
-    add(details,'p','수집 '+meta.fetched+' · SHA-256 '+meta.sha256,'muted');
+    add(details,'p',name+' 수집 '+meta.fetched+' · SHA-256 '+meta.sha256,'muted');
   }
 }
 function sectorQuestion(card,firm){

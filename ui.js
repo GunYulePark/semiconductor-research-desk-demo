@@ -1934,6 +1934,26 @@ function drawCashflows(box,details){
   add(detail,'pre',JSON.stringify({case:details.case,result},null,2));
   add(box,'p','산식 '+result.formula+' · 원 단위 단가 × 수량 ÷ 1,000,000으로 매출을 계산합니다. 반올림 전 금액으로 합산합니다.','muted');
 }
+function investmentSources(parent,source){
+  const url='https://dart.fss.or.kr/report/viewer.do?rcpNo=20240607800056&dcmNo=9979402&eleId=0&offset=0&length=0&dtd=HTML';
+  const digest='554355a1e203be259fb4f8fd08a6b578ce9c808787ada576b4be6965908818e8';
+  if(source?.url!==url||source.digest!==digest||source.published!=='2024-06-07'||
+     source.gross!=='149,919,000,000'||source.vat!=='VAT포함 금액'){
+    add(parent,'p','계약 원문 판본 재확인 필요 · 금액과 근거 연결 보류');
+    return false;
+  }
+  const group=add(parent,'div','','investmentSources');
+  add(group,'strong','한미반도체 공급계약 · '+source.published+' 원공시 · 표 1');
+  for(const [label,text,row] of [
+    ['계약금액 '+source.gross+'원',source.gross,3],
+    ['계약상대 SK하이닉스','SK하이닉스(SK Hynix Inc.)',7],
+    ['부가세 포함 근거',source.vat+'입니다',17],
+    ['납기 변경 가능 조건','고객사와의 협의에 따라 변경될 수 있습니다',17]
+  ]){
+    link(add(group,'div',''),label+' · '+row+'행',dartPosition(url,text));
+  }
+  return true;
+}
 async function loadInvestment(){
   const ticket=++investTicket,box=investBox,day=$('day').value;
   box.replaceChildren();
@@ -1946,8 +1966,8 @@ async function loadInvestment(){
     add(header,'strong','내부 모의 가정 · 손익 시나리오와 별도');
     if(!source){add(box,'section','기준일에 확인 가능한 장비 계약 원문이 없습니다.');return;}
     const evidence=add(box,'aside','');
-    link(evidence,'한미반도체 공급계약 · '+source.published+' · '+source.locator,source.url);
-    add(evidence,'p','공시 계약금액 '+source.gross+'원은 부가세 포함입니다. SK하이닉스의 순투자액, 실제 지급일과 양산일은 미확인입니다. 아래 금액에 자동 반영하지 않습니다.');
+    if(!investmentSources(evidence,source))return;
+    add(evidence,'p','공시 계약금액은 부가세 포함입니다. SK하이닉스의 순투자액, 실제 지급일과 양산일은 미확인입니다. 아래 금액에 자동 반영하지 않습니다.');
     const card=add(box,'section','');
     add(card,'h3','증분 가정 · T+0은 조회 시점, 이후 분기 단위');
     add(card,'p','투자 없음과 비교합니다. 투자 집행 → 사용 가능 → 양산 순으로 입력하세요. 현금영업비용에 투자액·상각비·세금은 제외합니다.');

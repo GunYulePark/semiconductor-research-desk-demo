@@ -2656,6 +2656,7 @@ async function loadSectors(){
        ['2026-05-15','2026Q1 분기보고서 매출'],['2024-11-14','2024Q3 분기보고서 매출'],
        ['2024-08-14','2024Q2 반기보고서 매출'],['2024-05-16','2024Q1 분기보고서 매출'],
        ['2022-05-16','2022Q1 분기보고서 매출'],['2021-05-17','2021Q1 분기보고서 매출']],
+      [['2026-11-16','2026Q3 정기보고서 유형자산 취득 지급액'],['2024-08-14','2024Q2 반기보고서 유형자산 취득 지급액']],
       [['2024-03-19','2023Q4 사업보고서 영업이익'],['2022-03-22','2021Q4 사업보고서 영업이익']]
     ];
     for(const options of groups){
@@ -2702,6 +2703,33 @@ async function loadSectors(){
     if(calc||gap)add(card,'p',(gap?gap.sources:e.sources).map(r=>'('+fmt(r.cell.value)+')').join(' − ')+' = '+fmt(gap?gap.value:e.value)+' 백만원');
     add(card,'p','공시일 기준 사후 재구성 · 원문 확보 '+collectionStamp(item.collected),'muted');
   }
+  function showCashFiling(item,day,chosen){
+    const p=item.payment, refs=p.sources, fmt=n=>n.toLocaleString('ko-KR');
+    const history=refs.map(r=>({url:r.link,published:r.published}));
+    if(p.state!=='verified'||p.basis!=='published'||!paymentMatches(p,history,day)||
+       item.issuer!==p.issuer||(chosen&&chosen!==p.issuer)||item.unit!==p.unit||
+       item.title!==p.q+' 유형자산 취득 지급액 '+p.period||item.published!==p.published||
+       item.basis!==p.basis||item.automatic_use!==false||item.available!==item.collected.slice(0,10)||
+       Date.parse(item.collected)!==Math.max(...refs.map(r=>Date.parse(r.section.collected)))||
+       refs.some(r=>!/^[a-f0-9]{64}$/.test(r.section.sha256)||
+         ![r.cell.table,r.cell.row].every(n=>Number.isSafeInteger(n)&&n>0)))throw Error();
+    status.textContent='연결 현금흐름표 · 괄호 금액을 누르면 DART 원문 셀이 열립니다.';
+    const card=add(rows,'div','','lookupItem filingCell');
+    add(card,'strong',item.issuer+' · '+item.kind);
+    add(card,'div',item.title);
+    add(card,'b',fmt(p.paid)+' 백만원'+(refs.length===2?' · 누적 차감':' · 누적 유출 규모'));
+    if(refs.length===2)add(card,'p',refs.map(r=>fmt(-r.cell.value)).join(' − ')+' = '+fmt(p.paid)+' 백만원');
+    add(card,'p','원문 괄호는 현금 유출을 뜻합니다. 지급 규모는 양수로 표시합니다.');
+    for(const [i,r] of refs.entries()){
+      const line=add(card,'div',''), c=r.cell;
+      link(line,(i?'차감 · ':'')+r.q+' 누적 · '+c.raw+' 백만원',r.link);
+      const proof=add(line,'details','');
+      add(proof,'summary',r.published+' 공개 · 표 '+c.table+' · '+c.row+'행 '+c.col+'열');
+      add(proof,'p',r.section.section+' · '+c.label+' · 접수 '+r.receipt+' · 원문 SHA-256 '+r.section.sha256,'muted');
+    }
+    add(card,'aside',item.warning);
+    add(card,'p','공시일 기준 사후 재구성 · 원문 확보 '+collectionStamp(item.collected),'muted');
+  }
   function showFiling(result,day,chosen){
     const reasons={
       issuer_mismatch:'선택한 발행처와 공시 회사가 다릅니다.',
@@ -2717,6 +2745,7 @@ async function loadSectors(){
     }
     if(result.items.length!==1)throw Error();
     const item=result.items[0],cell=item.cell,q=item.title.split(' ')[0];
+    if(item.payment)return showCashFiling(item,day,chosen);
     if(item.evidence)return showHistorical(item,day,chosen);
     const source=item.url.split('#')[0],published=item.published;
     if(item.issuer!=='SK하이닉스'||(chosen&&chosen!==item.issuer)||!/^2026Q[123]$/.test(q)||

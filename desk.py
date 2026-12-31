@@ -974,7 +974,7 @@ def cash_result(request, day, purchases, interim):
             c, source, link = (row['cell'], row['source'], row['link'])
         receipt = row['receipt']
         end = key[:4] + '.' + ('03.31', '06.30', '09.30', '12.31')[int(key[-1]) - 1]
-        if c['unit'] != '백만원' or c['label'] != '유형자산의 취득' or c['col'] != 2 or (end not in c['period']) or (key[:4] + '.01.01' not in c['period']) or (type(c['value']) is not int) or (c['value'] >= 0) or (c['raw'] != f"({-c['value']:,})") or (not re.fullmatch('[0-9]{14}', receipt)) or (receipt[:8] != row['published'].replace('-', '')) or (not source['url'].startswith('https://dart.fss.or.kr/report/viewer.do?rcpNo=' + receipt + '&')) or (not re.fullmatch('[0-9a-f]{64}', source['sha256'])) or (link != source['url'] + '#:~:text=' + quote(c['raw'], safe='')) or (refs and row['published'] >= refs[0]['published']):
+        if c['unit'] != '백만원' or c['label'] != '유형자산의 취득' or any((type(c[k]) is not int or c[k] < 1 for k in ('table', 'row', 'col'))) or (c['col'] != 2) or (end not in c['period']) or (key[:4] + '.01.01' not in c['period']) or (type(c['value']) is not int) or (c['value'] >= 0) or (c['raw'] != f"({-c['value']:,})") or (not re.fullmatch('[0-9]{14}', receipt)) or (receipt[:8] != row['published'].replace('-', '')) or (not source['url'].startswith('https://dart.fss.or.kr/report/viewer.do?rcpNo=' + receipt + '&')) or (not re.fullmatch('[0-9a-f]{64}', source['sha256'])) or (link != source['url'] + '#:~:text=' + quote(c['raw'], safe='')) or (refs and row['published'] >= refs[0]['published']):
             raise ValueError('유형자산 지급 원문 검수 필요')
         refs.append(dict(q=key, published=row['published'], receipt=receipt, cell=c, section=source, link=link))
     paid = -refs[0]['cell']['value'] + (refs[1]['cell']['value'] if len(refs) == 2 else 0)
@@ -1358,14 +1358,32 @@ def filing_search(day, text, issuer, issuers):
         cleaned = re.sub('(?<!\\d)((?:20)?2[1-6])\\s*년?(?!\\d)', '\\1' + implicit + ' ', cleaned.replace('연간', '') if implicit == 'Q4' else cleaned)
         if '재고' not in cleaned and (not re.search('누적|누계', compact)):
             cleaned += ' 누적'
-    intent = interpret(cleaned, day, '연결')
-    args = quarter_request(intent, cleaned, day, allow_indexed=True)
+    cash = cash_request(cleaned, '연결')
+    if cash:
+        if provisional or cash['state'] != 'request':
+            return result('unsupported')
+        args = (cash['q'], '유형자산 취득 지급액', cash['period'])
+    else:
+        intent = interpret(cleaned, day, '연결')
+        args = quarter_request(intent, cleaned, day, allow_indexed=True)
     if not args or not re.fullmatch('202[1-5]Q[1-4]|2026Q[1-3]', args[0]):
         return result('unsupported')
     q, metric, span = args
     kind = {'2': '반기보고서', '4': '사업보고서'}.get(q[-1], '분기보고서')
     if not provisional and qualifiers[0] not in ('정기보고서', kind):
         return result('document_mismatch')
+    if cash:
+        recent = q.startswith('2026')
+        payment = cash_result(cash, day, [] if recent else cash_purchases.reviewed(), interim_view.view(day, 'published')['rows'] if recent else [])
+        if payment['state'] != 'verified':
+            return result('not_visible')
+        refs = payment['sources']
+        stamps = [collected_at(r['section']['collected']) for r in refs]
+        if any((stamp.date().isoformat() < ref['published'] for stamp, ref in zip(stamps, refs))):
+            raise ValueError('지급 원문 확보 시각 불일치')
+        ready = max(stamps).isoformat()
+        item = dict(key='cash-' + refs[0]['receipt'] + '-' + span, issuer=payment['issuer'], kind='DART 연결 · ' + kind, title=q + ' ' + metric + ' ' + span, excerpt='', unit=payment['unit'], payment=payment, published=payment['published'], available=ready[:10], collected=ready, basis='published', warning='전사 현금 유출 · 개별 장비 계약 지급액이나 투자 계획과 구분', matches=[q, metric, kind], cautions=[], automatic_use=False)
+        return result('verified', [item])
     evidence = None
     if provisional:
         if not q.startswith('2026') or metric not in ('매출', '영업이익') or span != '3개월' or re.search('누계|누적', compact):

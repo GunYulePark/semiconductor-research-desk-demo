@@ -2474,40 +2474,48 @@ function inventoryInputs(history,q,asof,delta){
   if(inputs[0].cell.value-inputs[1].cell.value!==delta)throw Error();
   return inputs;
 }
-function predictionProof(td,history,test,key,day){
-  const inventory=key==='inventory',q4=test.q.endsWith('Q4');
-  const target=history.findIndex(r=>r.q===test.q);
-  const actual=inventory?test.delta:test[key].actual;
-  const refs=history.slice(target-(q4?1:0),target+1);
-  const field=q4?key+'_ytd':key;
-  const span=q4?'누적':'3개월';
+function incomeInputs(history,index,key,day){
+  const result=history[index],q4=result.q.endsWith('Q4');
+  const field=q4?key+'_ytd':key,span=q4?'누적':'3개월';
   const metric={sales:/^(매출액|영업수익)/,profit:/^영업이익/}[key];
+  const refs=q4?[result,history[index-1]]:[result];
+  const inputs=refs.map((ref,i)=>{
+    const cell=ref.cells[field],section=ref.sections[cell.section];
+    if((i&&ref.q!==result.q.slice(0,4)+'Q3')||!/^\d{14}$/.test(ref.receipt)||
+       ref.published>day||ref.receipt.slice(0,8)!==ref.published.replaceAll('-','')||
+       !section.url.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+ref.receipt+'&')||
+       !metric.test(cell.label)||cell.span!==span||!Number.isSafeInteger(cell.value)||
+       cell.raw!==(cell.value<0?'('+predNumber(-cell.value)+')':predNumber(cell.value)))throw Error();
+    return {q:ref.q,cell,url:quarterCellUrl(ref.q,section,cell)};
+  });
+  if(inputs[0].cell.value-(inputs[1]?.cell.value??0)!==result[key])throw Error();
+  return inputs;
+}
+function predictionLinks(td,inputs,actual){
+  td.replaceChildren();
+  if(inputs.length===1){
+    link(td,predNumber(actual),inputs[0].url);
+    return;
+  }
+  td.append(predNumber(actual));
+  const calc=add(td,'div','','reviewFormula');
+  for(const [i,{q,cell,url}] of inputs.entries()){
+    if(i)calc.append(' − ');
+    const title=cell.span==='기말'?q:i?'3분기 누적':'연간';
+    link(calc,title,url).title=q+' '+cell.label+' '+cell.span+' '+cell.raw+'백만 원';
+  }
+}
+function predictionProof(td,history,test,key,day){
+  const target=history.findIndex(r=>r.q===test.q);
   try{
     const origin=history[target-1],result=history[target];
     if(target<2||origin.q!==test.origin||origin.published!==test.asof||history[target-2].published>=test.asof||
        result.published!==test.published||test.asof>=test.published||test.published>day)throw Error();
-    const ordinal=q=>Number(q.slice(0,4))*4+Number(q.at(-1));
-    const inputs=inventory?inventoryInputs(history,test.origin,test.asof,actual):refs.reverse().map((ref,i)=>{
-      const cell=ref.cells[field],section=ref.sections[cell.section];
-      if(ordinal(ref.q)!==ordinal(test.q)-i||
-         ref.published>day||ref.receipt.slice(0,8)!==ref.published.replaceAll('-','')||
-         !section.url.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo='+ref.receipt+'&')||
-         !metric.test(cell.label)||cell.span!==span||!Number.isSafeInteger(cell.value)||
-         cell.raw!==(cell.value<0?'('+predNumber(-cell.value)+')':predNumber(cell.value)))throw Error();
-      return {q:ref.q,cell,url:quarterCellUrl(ref.q,section,cell)};
-    });
-    if(inputs[0].cell.value-(inputs[1]?.cell.value??0)!==actual)throw Error();
-    td.replaceChildren();
-    if(inputs.length===1){
-      link(td,predNumber(actual),inputs[0].url);
-      return true;
-    }
-    td.append(predNumber(actual));
-    const calc=add(td,'div','','reviewFormula');
-    for(const [i,{q,cell,url}] of inputs.entries()){
-      if(i)calc.append(' − ');
-      const title=inventory?q:i?'3분기 누적':'연간';
-      link(calc,title,url).title=q+' '+cell.label+' '+span+' '+cell.raw+'백만 원';
+    if(key==='inventory'){
+      predictionLinks(td,inventoryInputs(history,test.origin,test.asof,test.delta),test.delta);
+    }else{
+      if(result[key]!==test[key].actual)throw Error();
+      predictionLinks(td,incomeInputs(history,target,key,day),test[key].actual);
     }
     return true;
   }catch{td.textContent='재검수 필요';return false;}
@@ -2516,11 +2524,19 @@ function predictionEffect(row,test,key,label,history,day){
   const v=test[key],i=history.findIndex(r=>r.q===test.q);
   const prior=history.slice(0,i);
   if(i<8||test.n!==i-2||prior.some(r=>r.published>test.asof))return false;
-  const x=[],y=[];
-  for(let j=1;j<i-1;j++){
-    x.push(prior[j].inventory-prior[j-1].inventory);
-    y.push(prior[j+1][key]-prior[j][key]);
-  }
+  const x=[],y=[],stock=[],income=[];
+  try{
+    for(let j=1;j<i;j++){
+      const r=prior[j],delta=r.inventory-prior[j-1].inventory;
+      if(r.inventory!==r.cells.inventory.value||prior[j-1].inventory!==prior[j-1].cells.inventory.value)throw Error();
+      stock[j]=inventoryInputs(prior,r.q,r.published,delta);
+      income[j]=incomeInputs(prior,j,key,test.asof);
+      if(j<i-1){
+        x.push(delta);
+        y.push(prior[j+1][key]-r[key]);
+      }
+    }
+  }catch{return false;}
   const sum=values=>values.reduce((a,b)=>a+b,0);
   const center=sum(x)/x.length,change=sum(y)/y.length;
   const variance=sum(x.map(a=>(a-center)**2));
@@ -2542,10 +2558,22 @@ function predictionEffect(row,test,key,label,history,day){
     add(box,'p','재고 반영분 = '+v.slope.toFixed(8)+' × ('+predNumber(test.delta)+' − ('+predNumber(center)+')) ≈ '+predNumber(v.extra-v.base));
     add(box,'p','재고 포함 추정 = '+predNumber(v.extra)+' · 실제 '+predNumber(v.actual));
     add(box,'p','절대오차 감소분 = 제외 오차 '+predNumber(before)+' − 포함 오차 '+predNumber(after)+' ≈ '+predNumber(gain));
-    const refs=predTable(box,['재고 증감','실제 '+label]);
-    const cells=predRow(refs,['','']).cells;
+    const refs=predTable(box,['재고 증감','실제 '+label,'직전 '+test.origin+' '+label]);
+    const cells=predRow(refs,['','','']).cells;
+    predictionLinks(cells[2],income[i-1],prior.at(-1)[key]);
     predictionProof(cells[0],history,test,'inventory',day);
     predictionProof(cells[1],history,test,key,day);
+    const training=add(box,'details','','predictionTraining');
+    add(training,'summary','학습에 쓴 '+test.n+'개 분기와 원문');
+    add(training,'p','기준 분기의 재고 증감과 다음 분기의 '+label+' 증감을 짝지었습니다. 결과 공시일은 예측 기준일을 넘지 않습니다.');
+    const table=predTable(training,['기준 분기','재고 증감','기준 '+label,'다음 분기','다음 '+label,'손익 증감','결과 공시일']);
+    for(let j=1;j<i-1;j++){
+      const current=prior[j],next=prior[j+1];
+      const cells=predRow(table,[current.q,'','',next.q,'',y[j-1],next.published]).cells;
+      predictionLinks(cells[1],stock[j],x[j-1]);
+      predictionLinks(cells[2],income[j],current[key]);
+      predictionLinks(cells[4],income[j+1],next[key]);
+    }
     add(box,'p','단위 백만 원 · 표시값만 반올림했습니다. 한 분기의 모형 오차 비교이며 재고가 실적에 미친 인과효과를 뜻하지 않습니다.','muted');
     $('sourceDialog').showModal();
   });

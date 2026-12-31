@@ -359,3 +359,8 @@ header #day{color:#162941;font-size:14px;font-weight:600}
   main>section:focus-visible{outline:2px solid #125f5b;outline-offset:-2px}
   #memo{min-height:72px}
 }
+
+.predScroll button.priceAction{color:#08645a;border:0;background:transparent;text-decoration:underline;text-underline-offset:3px;font:inherit;white-space:nowrap;min-height:32px;padding:3px}
+.predScroll button.priceAction:hover{background:#e4f4f1}
+#detailBody section{overflow-wrap:anywhere}
+#detailBody .predScroll :is(td,th){white-space:nowrap;font-size:14px;padding:7px}

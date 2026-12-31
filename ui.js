@@ -978,12 +978,32 @@ function interimChoice(box,steps,id){
 }
 
 function linkReviewCell(td,row,field,value,day,review_day){
-  const ref=row.sources[0],cell=ref.cells[field];
-  if(ref.q!==row.q||ref.published<=day||ref.published>review_day||cell.span!=='3개월'||
-     !ref.sections[cell.section].url.startsWith("https://dart.fss.or.kr/report/viewer.do?rcpNo="+ref.receipt+"&")||
-     cell.value!==value||cell.link!==quarterCellUrl(row.q,ref.sections[cell.section],cell))throw Error();
+  function source(ref,key,span){
+    const cell=ref.cells[key],section=ref.sections[cell.section];
+    if(cell.span!==span||ref.published>review_day||
+       !section.url.startsWith("https://dart.fss.or.kr/report/viewer.do?rcpNo="+ref.receipt+"&"))throw Error();
+    const url=quarterCellUrl(ref.q,section,cell);
+    if((ref.q.startsWith('2026')||cell.link)&&cell.link!==url)throw Error();
+    return {url,value:cell.value};
+  }
+  const ref=row.sources.at(-1);
+  if(ref.q!==row.q||ref.published<=day)throw Error();
   td.replaceChildren();
-  link(td,amount(value),cell.link).className='reviewActual';
+  if(row.q.endsWith('Q4')){
+    const prior=row.sources[0];
+    if(row.sources.length!==2||prior.q!==row.q.slice(0,4)+'Q3'||prior.receipt!==ref.prior_receipt)throw Error();
+    const annual=source(ref,field+'_ytd','누적'),nine=source(prior,field+'_ytd','누적');
+    if(annual.value-nine.value!==value)throw Error();
+    td.append(amount(value));
+    const calc=add(td,'div','','reviewFormula');
+    link(calc,'연간',annual.url);
+    calc.append(' − ');
+    link(calc,'3분기 누적',nine.url);
+  }else{
+    const cell=source(ref,field,'3개월');
+    if(row.sources.length!==1||cell.value!==value)throw Error();
+    link(td,amount(value),cell.url).className='reviewActual';
+  }
 }
 
 function rollingReview(parent,day,steps,path){
@@ -1026,9 +1046,7 @@ function rollingReview(parent,day,steps,path){
         }
         for(const [field,name] of Object.entries({sales:'매출',cost:'매출원가',sga:'판관비',profit:'영업이익'})){
           const tr=predRow(body,[row.q,name,amount(row.simulation[field]),amount(row.actual[field]),amount(row.difference[field])]);
-          if(include_interim&&row.q.startsWith('2026')){
-            linkReviewCell(tr.cells[3],row,field,row.actual[field],day,review_day);
-          }
+          linkReviewCell(tr.cells[3],row,field,row.actual[field],day,review_day);
           if(field==='profit')tr.className='total';
         }
         const detail=add(area,'details','','actualBridge');
@@ -1159,7 +1177,7 @@ function investmentReview(parent,body,original){
         for(const [key,name] of [['sales','매출'],['profit','영업이익']]){
           const v=row.gaps[key];
           const tr=predRow(table,[row.q,name,amount(v.actual),amount(v.before_gap),amount(v.after_gap)]);
-          if(interim)linkReviewCell(tr.cells[2],row,key,+v.actual,body.day,review_day);
+          linkReviewCell(tr.cells[2],row,key,+v.actual,body.day,review_day);
         }
         rollingSources(area,row.sources,row.q+' 실제 근거');
       }

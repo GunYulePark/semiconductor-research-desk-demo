@@ -165,12 +165,58 @@ def tokens(text):
     return terms
 
 
+def broker_request(text):
+    """Match explicit report fields. Leave unscoped and actual-result queries alone."""
+    q=unicodedata.normalize("NFKC",text).casefold()
+    if re.search(r"삼성|samsung|ds\s*부문",q):
+        return None
+    brokers=set()
+    if re.search(r"(?<![a-z0-9])ds(?![a-z0-9])|디에스\s*(?:투자\s*)?증권",q):
+        brokers.add("DS투자증권")
+    if "교보" in q:
+        brokers.add("교보증권")
+    q=compact(q)
+    products={name for name,pattern in (("DRAM","dram|디램|d램"),("NAND","nand|낸드"),("기타","기타매출"))
+              if re.search(pattern,q)}
+    previous=bool(re.search("직전분기|전분기|지난분기|전기매출|이전분기",q))
+    if not (brokers or (previous and products)) or re.search("확정|실제|실적발표",q):
+        return None
+    metrics={name for name,pattern in (
+        ("매출",r"매출(?!원가|총이익)|revenue"),("영업이익",r"영업(?:이익(?!률)|익)"),
+        ("출하","출하|물량|shipment"),("ASP","asp|판매단가|평균판매가격"),
+        ("환율","환율|원달러|달러당원화")) if re.search(pattern,q)}
+    if not metrics:
+        return None
+    return brokers,products,metrics,previous,period_tags(q)
+
+
+def field_match(row,request):
+    if not request or not row["kind"].startswith("증권사"):
+        return False
+    brokers,products,metrics,previous,requested=request
+    if brokers and row["issuer"] not in brokers:
+        return False
+    title=row["title"].split()
+    covered=period_tags(compact(row["kind"]))
+    if any(not wanted.issubset(found) for wanted,found in zip(requested,covered)):
+        return False
+    if not title or previous and "전기 기준" not in row["kind"]:
+        return False
+    if not previous and not requested[1] and "전기 기준" in row["kind"]:
+        return False
+    if title[-1].removeprefix("전기") not in metrics:
+        return False
+    product=set(title)&{"DRAM","NAND","기타"}
+    return bool(products&product) if products else not product
+
+
 def rank(candidates,text,day,issuer="",limit=5):
     # Compute frequencies only within the same historical information set.
     docs=[r for r in candidates if r["available"]<=day and (not issuer or r["issuer"]==issuer)]
     query=set(tokens(text))
     if not docs or not query:
         return []
+    request=broker_request(text)
     bows=[Counter(tokens(" ".join(r[k] for k in ("issuer","kind","title","excerpt")))) for r in docs]
     freq=Counter(t for bow in bows for t in bow.keys())
     mean=sum(sum(b.values()) for b in bows)/len(bows) or 1
@@ -182,7 +228,7 @@ def rank(candidates,text,day,issuer="",limit=5):
         norm=1.2*(0.25+0.75*sum(bow.values())/mean)
         score=sum(log(1+(len(docs)-freq[t]+0.5)/(freq[t]+0.5))*2.2*bow[t]/(bow[t]+norm) for t in matches)
         results.append(dict(doc,score=round(score,6),matches=matches))
-    return sorted(results,key=lambda r:(-r["score"],r["key"]))[:limit]
+    return sorted(results,key=lambda r:(not field_match(r,request),-r["score"],r["key"]))[:limit]
 
 
 # These checks explain possible mismatches. They never establish a fact.

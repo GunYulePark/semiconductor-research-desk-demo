@@ -552,10 +552,21 @@ def financial_phrasing(text):
     text = re.sub('(?:당분기|3개월)(?:이|가)?\\s*(?:말고|아닌)\\s*(누적|누계)(?:만)?', '\\1', text)
     return text
 
+def forecast_comparison(s, scope):
+    """Accept one dated flow and an explicit request for an estimate gap."""
+    if scope != '연결' and '연결' not in s:
+        return False
+    estimate = '(?:증권사)?(?:전망|예상|추정)치?'
+    actual = '(?:실제(?:실적|치)?|실적|발표치)'
+    field = '(?:매출액?|영업이익)'
+    pair = f'(?:{estimate}(?:와|과|대비|대|vs){actual}|{actual}(?:와|과|대비|대|vs){estimate})'
+    return bool(re.fullmatch(f'(?:sk하이닉스|하이닉스|skhynix|000660)?(?:2024년?3분기|24년3분기|2024q3|3q24|3q2024)(?:연결(?:기준)?)?(?:3개월|당분기)?(?:{field}(?:의|은|는)?{pair}|{estimate}대비실제{field}|실제{field}(?:와|과|대비){estimate})(?:의|을|를)?(?:차이|격차|비교|오차)(?:가|는|를|해)?(?:얼마(?:인가요|였나요|입니까|였습니까)?|알려줘요?|알려주세요|보여줘요?|보여주세요|줘요?|주세요)?[.?!？]*', s))
+
 def interpret(text, day, scope):
     text = financial_phrasing(text)
     s = re.sub('\\s+', '', text.lower())
     has = lambda pattern: bool(re.search(pattern, s))
+    compare = forecast_comparison(s, scope)
     products = [name for name, pattern in (('DRAM', 'dram|디램|d램'), ('NAND', 'nand|낸드'), ('HBM', 'hbm')) if has(pattern)]
     product = products[0] if len(products) == 1 else None
     details = set(re.findall('ssd|(?:lp|g)?ddr(?:[2-7]x?|(?![a-z0-9]))|서버용?메모리', s))
@@ -613,7 +624,9 @@ def interpret(text, day, scope):
         conflict = '제품·사업부 단위 직접 근거가 없습니다. 전사 수치로 대체하지 않습니다.'
     elif metric in ('매출', '영업이익', '판관비', '매출원가') and re.search('계획|목표|예산', re.sub('계획이아닌|목표가아닌|계획말고|목표말고', '', s)):
         conflict = '회사 계획이나 목표를 실제 실적이나 증권사 추정으로 대체할 수 없습니다.'
-    elif metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정') and has('실제|실현|확정실적|잠정실적'):
+    elif metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정|forecast|estimate') and (not compare) and has('차이|격차|오차|비교|대비|vs'):
+        conflict = '전망 대조는 2024년 3분기 SK하이닉스 연결 매출 또는 영업이익의 3개월 실적만 지원합니다.'
+    elif not compare and metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정') and has('실제|실현|확정실적|잠정실적'):
         conflict = '추정치와 실제 실적 중 먼저 확인할 자료를 지정해 주세요.'
     elif not qualitative and has('본사만|본사단독') and (not has('별도|개별')):
         conflict = '본사 한 곳의 수치를 원하시나요, 아니면 별도 재무제표의 법인 합계를 확인할까요?'
@@ -635,7 +648,7 @@ def interpret(text, day, scope):
         clarification_reason = '실제 출하 증감분을 확인할 직접 근거가 없습니다. 과거 계획이나 증권사 추정으로 대체하지 않습니다.'
     elif re.search('매출채권|매출비중|매출구성|매출액비중|이익비중|영업이익증감|재고평가|재고일수|재고자산회전|재고회전|재고주수|성장률|감소율|증감률|증가분|감소분|증감액|전년대비|전년동기|전분기대비|[0-9]월|이번달|지난달|월별|분기별(?!도)|컨센서스|가이던스|목표치', checks):
         conflict = '요청한 세부 지표나 기간의 직접 근거가 없습니다. 조회 대상을 구체화해 주세요.'
-    if not conflict and (not unsupported) and (not ambiguous) and (not qualitative) and (metric != '미등록') and (stock or (y == 2024 and k in (2, 3))) and (not financial_wording(s, stock)):
+    if not conflict and (not unsupported) and (not ambiguous) and (not qualitative) and (metric != '미등록') and (stock or (y == 2024 and k in (2, 3))) and (not compare) and (not financial_wording(s, stock)):
         conflict = '기업·기간·지표를 확인할 수 없습니다. SK하이닉스의 분기와 지표만 지정해 주세요.'
     unsupported = unsupported or bool(conflict)
     if has('별도|개별|연결'):
@@ -657,12 +670,12 @@ def interpret(text, day, scope):
         end, label = (None, '기간 미확인')
     if metric == '미등록':
         label = '기간 미확인'
-    forecast_only = metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정|[1-4]q(?:20)?\\d{2}e|q[1-4]e|forecast|estimate')
+    forecast_only = not compare and metric in ('매출', '영업이익', '판관비', '매출원가') and has('전망|예상|추정|[1-4]q(?:20)?\\d{2}e|q[1-4]e|forecast|estimate')
     direction = re.search('재고(?:가|는)?(?:정상화|부담(?:이|은)?완화|소진|가벼워졌)|증가|늘었|늘어|늘고|쌓였|쌓이|확대|상승|감소|줄었|줄어|줄고|축소|하락', s)
     conditional = bool(stock and direction and direction[0].startswith('재고'))
     rising = bool(stock and direction and (not conditional) and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
     trend = ('정상화' if conditional else '증가' if rising else '감소' if direction else '정상화' if '정상화' in s else '') if stock else ''
-    return dict(metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, clarification_reason=clarification_reason, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
+    return dict(**{'compare_forecast': True} if compare else {}, metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, clarification_reason=clarification_reason, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
 
 def recommend(q, answers, facts):
 
@@ -1149,6 +1162,8 @@ def query(req):
         facts = [] if loss else [connect(fact) for fact in search(db, q, req.day)]
     except (ValueError, OSError, IndexError, KeyError, TypeError):
         error = '공시 원문 검수 필요'
+    if q.get('compare_forecast'):
+        facts = [f for f in facts if f['period'] == '3개월']
     facts.sort(key=lambda f: f['period'] != q['preferred'])
     announcement = None if error or loss else release.lookup(q, req.day)
     extra = comparison = None

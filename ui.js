@@ -385,6 +385,7 @@ function inlineForecast(timeline,q,facts,announcement,history){
   add(panel,'summary','2024년 3분기 '+q.metric+' · 전망과 실제 차이');
   const body=add(panel,'div','');
   body.setAttribute('role','status');
+  if(q.compare_forecast)panel.open=true;
   let busy=false;
   panel.ontoggle=async()=>{
     if(!panel.open||busy)return;
@@ -496,6 +497,8 @@ function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,fact
     link.href=quarterCellUrl(ref.q,ref.section,cell);link.target='_blank';link.rel='noreferrer';
     add(box,'small','접수 '+ref.receipt+' · SHA-256 '+ref.section.sha256);
   }
+  if(q.compare_forecast&&!error&&$('day').value<'2024-10-24')
+    add($('facts'),'p','기준일에 실제 실적이 공개되지 않아 전망과의 차이를 계산할 수 없습니다.','muted');
   if(history.length){
     const timeline=$('timeline');
     add(timeline,'h3','공개 이력 · '+history.length+'개 근거');

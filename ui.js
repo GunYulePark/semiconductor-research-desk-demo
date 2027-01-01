@@ -1949,7 +1949,7 @@ function archivedPrompts(data,day){
   return rows;
 }
 function archivedReview(left,data,day){
-  const previous={'2026-12-30':'2026-12-29','2026-12-31':'2026-12-30'}[day];
+  const previous={'2026-12-30':'2026-12-29','2026-12-31':'2026-12-30','2027-01-01':'2026-12-31'}[day];
   if(!data.isSnapshot||!previous)return;
   const box=add(left,'details','','archivedReview');
   add(box,'summary','IR 질문 변화 · '+previous.slice(5)+' → '+day.slice(5));

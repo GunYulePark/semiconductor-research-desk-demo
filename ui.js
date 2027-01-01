@@ -73,6 +73,7 @@ function updateGuided(){
   $('applyGuided').disabled=!($('guidedQuarter').value&&$('guidedMetric').value&&day);
   if(!$('forecastGuide'))return;
   $('exampleSales').disabled=$('exampleProfit').disabled=!day;
+  if($('exampleMargin'))$('exampleMargin').disabled=!day;
   const status=!day?'조회 기준일을 선택하세요.':
     day<'2024-10-24'?'실적 발표 전 · 당시 공개된 전망만 조회합니다.':
     day<'2024-11-14'?'회사 발표 기준 · 억 원 단위로 반올림한 실적입니다.':
@@ -84,6 +85,7 @@ updateGuided();
 function runGuided(text,forecast=false){
   const previous=guidedBackup?.forecast?guidedBackup:{...snapshot(),entry:historyItems[current],forecast};
   $('memo').value=text;
+  if(forecast)$('scope').value='연결';
   changed();
   guidedBackup=previous;
   $('undoGuided').textContent=previous.forecast?'원래 발언·답변·기준일 복원':'이전 발언과 답변 복원';
@@ -92,7 +94,7 @@ function runGuided(text,forecast=false){
   $('memo').focus();
 }
 $('applyGuided').onclick=()=>runGuided('SK하이닉스 '+$('guidedQuarter').value+' 연결 '+$('guidedMetric').value);
-for(const [id,metric] of [['exampleSales','매출'],['exampleProfit','영업이익']]){
+for(const [id,metric] of [['exampleSales','매출'],['exampleProfit','영업이익'],['exampleMargin','영업이익률']]){
   if($(id))$(id).onclick=()=>runGuided('SK하이닉스 2024년 3분기 연결 '+metric+' 전망 대비 실제 차이',true);
 }
 $('undoGuided').onclick=()=>{
@@ -648,6 +650,10 @@ function refresh(){
   for(const key of ['facts','viewer','panel','answers','intent','state','announcement','timeline'])$(key).replaceChildren();
   if(!$('memo').value.trim()||!$('day').value)return;
   timer=setTimeout(async()=>{
+    if(marginComparison($('memo').value,$('scope').value)){
+      await showMarginMemo($('day').value,id);
+      return;
+    }
     try{
       const res=await deskFetch('/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...snapshot(),note:undefined,speech:undefined})});
       if(!res.ok)throw Error();
@@ -2709,18 +2715,67 @@ function operatingMargins(data,day){
   }
   return {actual,results};
 }
-function showMargins(parent,data,day){
-  const box=add(parent,'div','','marginReview');
+// This comparison needs both financial lines. Never substitute the single
+// operating-profit amount for a ratio or accept an unspecified quarter.
+function marginComparison(text,scope){
+  if(scope!=='연결')return false;
+  const compact=text.normalize('NFKC').replace(/\s+/gu,'');
+  return /^(?:SK하이닉스)?(?:2024년3분기|2024Q3)(?:연결)?(?:영업이익률|영업이익율|OPM)(?:전망|예상|추정)(?:치)?대비(?:실제|실적)(?:차이|차이는|차이는얼마인가요)?[?]?$/iu.test(compact);
+}
+
+async function showMarginMemo(day,id){
+  const current=()=>revision===id&&$('day').value===day;
+  const state=$('state');
+  $('intent').textContent='SK하이닉스 · 2024년 3분기 연결 영업이익률 · 3개월';
+  state.textContent='매출과 영업이익 판본 확인 중';
+  try{
+    const data=await fetchData('/verification?day='+day);
+    if(!await checkedVerification(data,day))throw Error();
+    if(!current())return;
+    if(!data.rows.some(r=>r.group==='손익')){
+      state.textContent='기준일까지 공개된 전망이 없습니다.';
+      return;
+    }
+    const verified=operatingMargins(data,day);
+    const {actual,results}=verified;
+    const timeline=$('timeline');
+    const panel=$('panel');
+    showMargins(timeline,data,day,verified);
+    if(!timeline.querySelector('.marginReview a'))throw Error();
+    state.textContent=actual?'공개 금액에서 계산 · '+actual.source:'실적 발표 전 · 사전 전망만 표시';
+    add(panel,'h3','영업이익률 대조');
+    if(!actual){
+      add(panel,'p','발표 전이므로 실제 이익률과 전망의 차이는 계산하지 않습니다.');
+    }else{
+      for(const row of results)add(panel,'p',row.name+' 대비 '+row.gap+'%p');
+      add(panel,'small','실제 이익률에서 각 전망 이익률을 뺀 값입니다. 매출과 영업이익 원문은 대조표에서 확인할 수 있습니다.');
+    }
+    const card=add(panel,'article','');
+    add(card,'small','추천 질문 · '+(actual?'실적 확인 후':'실적 발표 전'));
+    add(card,'div',actual?
+      '제품별 판매단가와 출하 구성, 제조원가율 가운데 영업이익률이 전망과 달라진 요인은 무엇이며, 각각 몇 %p 기여했나요?':
+      '이번 분기 영업이익률 전망을 점검하려면 제품별 판매단가와 제조원가율 중 어느 가정을 먼저 확인해야 하나요?');
+    add(panel,'p','이익률 계산만으로 개별 요인의 기여도를 알 수 없습니다. 회사 답변은 확인되지 않았습니다.','questionBasis');
+    answerNote();
+  }catch{
+    if(!current())return;
+    for(const key of ['timeline','panel','answers'])$(key).replaceChildren();
+    state.textContent='전망 또는 실적 원문 재확인 필요 · 이익률 대조와 질문을 보류합니다.';
+  }
+}
+
+function showMargins(parent,data,day,verified=null){
+  const box=add(parent,'div','',verified?'marginReview memoRatio':'marginReview');
   add(box,'h3','연결 영업이익률 · 3개월');
   add(box,'small','영업이익 ÷ 매출 × 100 · 공개 금액에서 계산');
   try{
-    const {actual,results}=operatingMargins(data,day);
+    const {actual,results}=verified||operatingMargins(data,day);
     function line(label,value,refs){
       const node=add(box,'p','');
       add(node,'strong',label+' '+value);
-      add(node,'span',' · ');
+      add(node,'br','');
       link(node,'영업이익',refs[1]);
-      add(node,'span',' ÷ ');
+      node.append(' ÷ ');
       link(node,'매출',refs[0]);
     }
     if(actual)line(actual.source,actual.margin+'%',actual.refs);

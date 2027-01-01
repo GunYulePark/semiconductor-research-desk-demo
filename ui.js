@@ -470,6 +470,11 @@ function inlineForecast(timeline,q,facts,announcement,history){
         add(line,'span',' · 차이 '+(delta>0?'+':'')+fmt(delta)+'억 원');
         add(line,'small',' · '+r.published+' 작성');
       }
+      if(key==='profit'){
+        button(result,'매출과 이익률로 차이 분해',()=>{
+          if(panel.isConnected&&day===$('day').value)navigate('verify',day);
+        });
+      }
       body.replaceChildren(result);
       panel.dispatchEvent(new CustomEvent('reviewed',{detail:verified}));
     }catch{
@@ -659,12 +664,12 @@ const view = document.querySelector('#research');
 const desk = document.querySelector('main');
 let generation = 0;
 // One active screen. The two monitor modes share a container.
-function navigate(target){
+function navigate(target,profitDay=null){
   const pages=[
     ['desk','desk',desk],['reports','compare',view,loadReports],
     ['model','model',$('simulation'),setupModel],['coverage','coverage',$('graph'),loadRelations],
     ['monitor','watch',watchView,loadWatch],['replay','replay',watchView,loadWatch],
-    ['verify','verify',$('verification'),()=>showVerification()],
+    ['verify','verify',$('verification'),()=>showVerification(profitDay?'kyobo-영업이익':undefined,profitDay)],
     ['industry','industry',$('industryView'),loadIndustry],
     ['brief','brief',$('briefView'),loadBrief],
     ['prediction','prediction',$('predictionView'),()=>loadPrediction()],
@@ -2799,7 +2804,7 @@ function compareTable(parent,title,rows,inspect){
 function formatValue(number){
   return Number(number).toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:2});
 }
-async function showVerification(focus){
+async function showVerification(focus,profitDay=null){
   const day=$('day').value, ticket=++evaluationTicket;
   verification.replaceChildren();
   if(!day)return;
@@ -2913,6 +2918,14 @@ async function showVerification(focus){
     add(left,'p','지지와 상충은 실적 콜 보도에 나온 방향만 대조한 결과입니다. 변화 폭과 손익 전망의 정확성은 별도로 검토합니다.','muted');
     const index=Math.max(0,data.rows.findIndex(r=>r.key===focus));
     inspect(data.rows[index],left.querySelectorAll('table button')[index].closest('tr'));
+    if(profitDay===day&&!verification.hidden&&day===$('day').value){
+      const split=left.querySelector('.profitSplit');
+      if(split){
+        split.open=true;
+        split.querySelector('summary').focus();
+        split.scrollIntoView({block:'center'});
+      }
+    }
   }catch{if(ticket===evaluationTicket)add(verification,'p','검증 자료 조회 실패 · 서버 상태를 확인하세요.');}
 }
 

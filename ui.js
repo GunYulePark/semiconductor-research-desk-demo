@@ -1943,7 +1943,9 @@ async function loadWatch(mode){
     if(simulated)displaySimulation(data,day,bar,left,right);
     else {
       displayPublic(data,extra.item,day,bar,left,right);
-      showCorrections(corrections,grid);
+      const reviewed=await reviewedCorrections(corrections,day);
+      if(ticket!==watchTicket)return;
+      showCorrections(reviewed,grid);
       const newsPanel=add(right,'div','','newsroom');
       add(newsPanel,'h3','실제 회사 뉴스룸 · 제목 기준 '+news.groups.length+'개 묶음');
       link(newsPanel,'SK하이닉스 RSS',news.source);
@@ -2254,6 +2256,108 @@ function displaySimulation(data,day,bar,left,right){
   }
 }
 
+// Each digest covers exactly the reviewed chain visible on that publication date.
+const correctionPins={
+  "미래산업": [
+    [
+      "2026-07-29",
+      "a8debcf20b31506639d60f4ed122afc62e6b888c263a6ff30ab3d9b32499a15f"
+    ],
+    [
+      "2026-10-16",
+      "098892afbab27848fbd7c8160603ed4b5a571e7462340f71c1ff7ea202a2d5b6"
+    ],
+    [
+      "2026-12-15",
+      "fce5443bc53560ffa0bf9bbb043681e253799fecb3797bf49a2ffdde38fa8518"
+    ],
+    [
+      "2026-12-29",
+      "123a2d81dc2b43fd206d6c5df87af19b19e893919d47bf1d986647c908d7b36a"
+    ]
+  ],
+  "디아이": [
+    [
+      "2023-08-11",
+      "906e9cdb0473f682b0e6a9d6217cb3545dd8ba1bb737d106b77e78d731ddbf10"
+    ],
+    [
+      "2023-12-15",
+      "59f7d931758d579c43250af9b8c739c22eebd69e457f367f1e1616835d10a9df"
+    ]
+  ],
+  "한미반도체": [
+    [
+      "2026-09-29",
+      "6f390ed594f7d7a0bb2f3b468674ad4aaae4e54e7e114f3004448d7011b4aa0c"
+    ],
+    [
+      "2026-12-30",
+      "91dfa66036399db83860cabe4c5d2a0abcc1de42fb9914630025cb93f77f9a2e"
+    ]
+  ]
+};
+async function reviewedCorrections(data,day){
+  if(data?.review!==false||!Array.isArray(data.items))return {review:true,items:[]};
+  const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?
+    Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+  const items=[];
+  for(const [name,versions] of Object.entries(correctionPins)){
+    const expected=versions.filter(([published])=>published<=day).at(-1);
+    if(!expected)continue;
+    const matches=data.items.filter(item=>item?.name===name);
+    try{
+      if(matches.length!==1)throw Error();
+      const raw=new TextEncoder().encode(JSON.stringify(canonical(matches[0])));
+      const bytes=await crypto.subtle.digest('SHA-256',raw);
+      const hash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+      if(hash!==expected[1])throw Error();
+      items.push(matches[0]);
+    }catch{
+      items.push({name,review:true,rows:[]});
+    }
+  }
+  return {review:false,items};
+}
+
+function amendmentQuestion(box,item){
+  const row=item.rows.at(-1),prior=item.rows.at(-2);
+  if(!prior||row.previous!==prior.receipt)return;
+  let question,reason;
+  if(row.receipt==='20261230800811'){
+    question='납기일 변경으로 MSVP 장비의 출하, 고객 검수, 매출 인식 일정 중 실제로 달라진 단계는 무엇인가요?';
+    reason='계약 종료일만으로 고객 검수나 매출 인식이 같은 기간만큼 늦어졌는지 알 수 없습니다.';
+  }else if(row.receipt==='20231215801782'){
+    question='고객사가 요청한 계약 종료일 연장이 장비별 납품 수량이나 검수 조건에도 영향을 주었나요?';
+    reason='고객사 요청은 공시에 명시됐지만 주문 규모나 검수 조건의 변화는 별도 확인이 필요합니다.';
+  }else if(row.receipt==='20261215800861'&&row.regrouped){
+    question='장비별 납품 일정의 표기가 달라졌습니다. 이전 계약 항목과 새 일정을 어떻게 대응시켜야 하나요?';
+    reason='기존 항목과 일대일로 연결하기 어려워 개별 납기가 얼마나 앞당겨졌는지는 계산하지 않습니다.';
+  }else if(row.receipt==='20261016800871'&&row.days===0){
+    question='전체 계약 종료일은 그대로인데 개별 납기가 바뀌었습니다. 장비별 선적과 최종 승인 일정은 각각 어떻게 달라졌나요?';
+    reason='전체 계약 기간만 보면 개별 납품과 대금 회수 시점의 변화를 놓칠 수 있습니다.';
+  }else if(row.receipt==='20261229800406'){
+    question='마지막 납기가 변경된 장비의 선적과 최종 승인 일정은 각각 어떻게 달라졌나요?';
+    reason='대금 지급 조건에 선적과 최종 승인이 구분되어 있어 현금 유입 시점을 따로 확인해야 합니다.';
+  }else return;
+  box.querySelector('summary').append(' · IR 질문 1건');
+  const card=add(box,'section','','amendmentQuestion');
+  add(card,'strong',item.name+' IR 확인 질문 · '+row.published+' 정정 기준');
+  add(card,'p',question);
+  const dates=add(card,'div','','line');
+  link(dates,'직전 종료일 '+prior.end,dartPosition(prior.url,prior.end));
+  link(dates,'정정본 종료일 '+row.end,dartPosition(row.url,row.end));
+  add(dates,'b',row.days===0?'종료일 변동 없음':Math.abs(row.days)+'일 '+(row.days>0?'연장':'단축'));
+  const refs=add(card,'div','','line');
+  link(refs,'계약상대 · '+row.buyer,dartPosition(row.url,row.buyer));
+  link(refs,'정정 사유 · '+row.reason,dartPosition(row.url,row.reason));
+  link(refs,'장비명 · 본문 표 '+row.table+'의 2행',dartPosition(row.url,row.title));
+  if(item.name==='미래산업')link(refs,'대금 지급 조건 · 13행',dartPosition(row.url,row.terms.split(' · ').at(-1)));
+  const note=row.changes.find(([label])=>label.startsWith('9.'));
+  if(note)link(refs,'개별 납기 정정표',dartPosition(row.url,note[0]));
+  add(card,'p',reason,'muted');
+  add(card,'small','보관 공시 기반 검토용 질문 · 회사 답변 및 후속 이행 미확인 · 추정치 미반영');
+}
 
 function showCorrections(data,grid){
   const panel=document.createElement('section');
@@ -2273,6 +2377,7 @@ function showCorrections(data,grid){
     add(box,'summary',item.name+' · '+last.buyer+' · 보관 판본 '+item.rows.length+'건 · 계약 종료 '+last.end);
     add(box,'p',last.title+' · 원문 표의 계약금액 '+last.amount+'원 · 주요 조건 '+last.terms);
     add(box,'p','정정표의 전후 값을 직전 본문 및 해당 정정 본문과 대조합니다. 개별 납품일과 전체 계약 종료일을 구분합니다.','muted');
+    amendmentQuestion(box,item);
     for(const [i,row] of item.rows.entries()){
       const entry=add(box,'div','','filing');
       add(entry,'strong',row.published+' · '+(i?'정정':'원공시')+' · '+row.receipt);

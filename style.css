@@ -387,3 +387,9 @@ header #day{color:#162941;font-size:14px;font-weight:600}
 .interimDetail a{font-size:14px;width:fit-content}
 
 .quarterAmount .quarterLinks{justify-content:flex-start;gap:6px 12px;flex-wrap:wrap;margin-top:7px;font-size:14px}
+
+#watchView .amendmentQuestion{background:#eff8f6;border:1px solid #aed9d2;border-radius:10px;padding:16px;margin:12px 0;color:#17354d;overflow-wrap:anywhere}
+#watchView .amendmentQuestion strong{color:#11695e}
+#watchView .amendmentQuestion .line{display:flex;gap:6px 10px;align-items:baseline;margin:10px 0}
+#watchView .amendmentQuestion a{max-width:100%;margin:0}
+#watchView .amendmentQuestion small{display:block;color:#425d67}

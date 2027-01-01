@@ -538,7 +538,17 @@ function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,fact
   }
   if(q.compare_forecast&&!error&&$('day').value<'2024-10-24')
     add($('facts'),'p','기준일에 실제 실적이 공개되지 않아 전망과의 차이를 계산할 수 없습니다.','muted');
-  if(q.forecast_held)add($('timeline'),'p','전망 원문 재확인 필요 · 해당 추정과 두 증권사 대조를 보류합니다.','forecastHold');
+  const brokerIds={'DS투자증권':'ds','교보증권':'kyobo'};
+  const label=q.metric==='출하'?q.product+' 출하':q.metric;
+  if(q.forecast_held){
+    const message=q.metric==='출하'?label+' 추정 검토 보류 · 해당 추정을 근거에서 제외했습니다.':
+      '전망 원문 재확인 필요 · 해당 추정과 두 증권사 대조를 보류합니다.';
+    const notice=add($('timeline'),'p',message,'forecastHold');
+    for(const name of q.held_sources||[]){
+      if(Object.hasOwn(brokerIds,name)&&inputAnchors.ds[label])
+        link(notice,' · '+name+' '+label+' 원문 재검토',inputHref(brokerIds[name],label));
+    }
+  }
   if(history.length){
     const timeline=$('timeline');
     add(timeline,'h3','공개 이력 · '+history.length+'개 근거');
@@ -552,8 +562,7 @@ function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,fact
       const a=add(line,'a',item.published+' · '+item.source+' · '+item.kind+' ↗');
       const call=item.url==='https://www.fnnews.com/news/202407250919210691'&&
         ['DRAM','NAND'].includes(item.product)&&item.target&&item.detail.endsWith('“'+item.target+'”');
-      const broker=item.kind==='증권사 추정'&&({'DS투자증권':'ds','교보증권':'kyobo'})[item.source];
-      const label=q.metric==='출하'?q.product+' 출하':q.metric;
+      const broker=item.kind==='증권사 추정'&&brokerIds[item.source];
       const fact=facts.find(f=>f.url===item.url&&item.detail===f.end+' · '+f.row_name+' / '+f.col_name+' / '+f.raw+' '+f.unit);
       const original=refs.find(({ref,role})=>item.kind==='DART 연결 · '+role&&
         item.url===ref.section.url&&item.published===ref.published);

@@ -479,13 +479,7 @@ def financial_wording(text, stock):
         if re.search('전망|추정|예상|forecast|estimate', text):
             pattern += '|교보증권|ds투자증권'
     token = re.compile(pattern)
-    pos = 0
-    while pos < len(text):
-        match = token.match(text, pos)
-        if not match:
-            return False
-        pos = match.end()
-    return True
+    return recognized_tokens(text, token)
 
 def loss_wording(text):
     """Ask for the signed operating result, never infer a loss from the question."""
@@ -562,17 +556,25 @@ def forecast_comparison(s, scope):
     pair = f'(?:{estimate}(?:와|과|대비|대|vs){actual}|{actual}(?:와|과|대비|대|vs){estimate})'
     return bool(re.fullmatch(f'(?:sk하이닉스|하이닉스|skhynix|000660)?(?:2024년?3분기|24년3분기|2024q3|3q24|3q2024)(?:연결(?:기준)?)?(?:3개월|당분기)?(?:{field}(?:의|은|는)?{pair}|{estimate}대비실제{field}|실제{field}(?:와|과|대비){estimate})(?:의|을|를)?(?:차이|격차|비교|오차)(?:가|는|를|해)?(?:얼마(?:인가요|였나요|입니까|였습니까)?|알려줘요?|알려주세요|보여줘요?|보여주세요|줘요?|주세요)?[.?!？]*', s))
 
+def recognized_tokens(text, token):
+    pos = 0
+    while pos < len(text):
+        match = token.match(text, pos)
+        if not match or match.end() == pos:
+            return False
+        pos = match.end()
+    return True
+
 def shipment_wording(text):
     """Require an understood issuer and context before attaching dated shipment history."""
     text = re.sub('(?:기저가어떻게되죠|에서비교대상은어느시점이죠|설명해주세요|어떤가요|어느정도였죠)[?？.]*$', '', text)
     token = re.compile('sk하이닉스|하이닉스|skhynix|000660|연결|별도|전사|기준|당사|자사|(?:20)?[0-9]{2}년?|[1-4]분기|[1-4]q|q[1-4]|이번분기|직전분기|지난분기|작년|올해|지난해|dram|디램|d램|nand|낸드플래시|낸드|비트|메모리|출하|물량|수량|량|계획|가이던스|목표|실적|실제|대비|증가|감소|성장|전망|추정|예상|어느정도|얼마나|늘었|줄었|했|됐|하나요|나요|습니까|었나요|알려주세요|알려줘|확인해주세요|얼마였나요|얼마인가요|어떻게되나요|인가요|인지|입니다|요|의|은|는|이|가|을|를|에|[?？.,()]')
-    pos = 0
-    while pos < len(text):
-        match = token.match(text, pos)
-        if not match:
-            return False
-        pos = match.end()
-    return True
+    return recognized_tokens(text, token)
+
+def equipment_wording(text):
+    """Only generic delivery remarks or compatible equipment may inherit the contract."""
+    token = re.compile('sk하이닉스|하이닉스|skhynix|000660|당사|자사|연결|(?:20)?[0-9]{2}년?|[1-4]분기|[1-4]q|q[1-4]|이번분기|직전분기|지난분기|작년|올해|지난해|hbm|tc본더|tcbonder|본더|장비|납기|반입|일정|발주|계약|지연|변경|공급|설치|입고|바뀌었|달라졌|늦어졌|밀렸|앞당겨졌|됐|되었|되나요|됩니다|되면|습니다|어요|나요|의|은|는|이|가|을|를|에|[?？.,()]')
+    return recognized_tokens(text, token)
 
 def interpret(text, day, scope):
     text = financial_phrasing(text)
@@ -694,7 +696,11 @@ def interpret(text, day, scope):
     conditional = bool(stock and direction and direction[0].startswith('재고'))
     rising = bool(stock and direction and (not conditional) and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
     trend = ('정상화' if conditional else '증가' if rising else '감소' if direction else '정상화' if '정상화' in s else '') if stock else ''
-    return dict(**{'issuer_conflict': True} if issuer_conflict else {}, **{'compare_forecast': True} if compare else {}, metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, clarification_reason=clarification_reason, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
+    context = {}
+    if metric == '장비' and equipment_wording(s) and (scope == '연결'):
+        first = f'{y:04d}-{((k - 1) * 3 + 1 if k else 1):02d}-01' if end else None
+        context['equipment_window'] = [first, end]
+    return dict(**context, **{'issuer_conflict': True} if issuer_conflict else {}, **{'compare_forecast': True} if compare else {}, metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, clarification_reason=clarification_reason, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
 
 def recommend(q, answers, facts):
 
@@ -777,9 +783,10 @@ def history(q, day, facts, announcement, *, direct=None):
         for report in reports.visible(day):
             entry = report['values'][key]
             items.append(dict(source=report['broker'], kind=report['kind'], published=report['published'], detail=f"3Q24E {key} {entry['value']}% QoQ · {entry['page']}쪽 " + report['warning'], url=report['url'] + '#page=' + str(entry['page'])))
-    if q['metric'] == '장비':
+    if q['metric'] == '장비' and 'equipment_window' in q:
+        first, last = q['equipment_window']
         contract = relations.visible(day).get('hanmi')
-        if contract:
+        if contract and (not first or (first <= contract['end'] and contract['start'] <= last)):
             items.append(dict(source=contract['issuer'], published=contract['published'], kind='원공시 · 발언과 동일 건인지 미확인', url=contract['url'], detail=' / '.join(contract['excerpt'])))
     if q['metric'] in ('매출', '영업이익') and q['scope'] == '연결' and (q['end'] == '2024-09-30') and (q['preferred'] == '3개월'):
         for r in reports.visible(day):
@@ -1242,10 +1249,15 @@ def query(req):
         suggestion['reason'] = '현재 회사 실적 발표의 억 원 단위 수치만 확인됩니다. 세부 효과는 추가 확인이 필요합니다.'
     direct = []
     items = [] if error or loss else interview.history(q, req.day, facts, announcement, direct=direct)
-    if q['metric'] in ('매출', '영업이익') and any((i['kind'] == '증권사 추정' for i in items)):
-        held = review.held_brokers(req.day).get(q['metric'], [])
+    field = q['metric']
+    if field == '출하' and q['product'] in ('DRAM', 'NAND'):
+        field = q['product'] + ' 출하'
+    brokers = [item['source'] for item in items if item['kind'] == '증권사 추정']
+    if brokers and field in ('매출', '영업이익', 'DRAM 출하', 'NAND 출하'):
+        blocked = review.held_brokers(req.day).get(field, [])
+        held = [broker for broker in brokers if broker in blocked]
         if held:
-            q['forecast_held'] = True
+            q.update(forecast_held=True, held_sources=held)
             keep = [i for i, item in enumerate(items) if item['kind'] != '증권사 추정' or item['source'] not in held]
             direct = [keep.index(i) for i in direct if i in keep]
             items = [items[i] for i in keep]

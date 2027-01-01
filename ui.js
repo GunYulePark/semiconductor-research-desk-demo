@@ -374,6 +374,72 @@ function questionSources(panel,g,history,expected){
     panel.append(extra);
   }
 }
+function inlineForecast(timeline,q,facts,announcement,history){
+  const key=({'매출':'sales','영업이익':'profit'})[q.metric];
+  const day=$('day').value;
+  if(!key||q.unsupported||q.ambiguous||q.forecast_only||q.scope!=='연결'||q.product||
+     q.end!=='2024-09-30'||q.preferred!=='3개월'||day<'2024-10-24')return;
+  const filed=day>='2024-11-14',fact=facts.find(f=>f.period==='3개월');
+  if(filed?!fact:!announcement)return;
+  const panel=add(timeline,'details','','inlineForecast');
+  add(panel,'summary','2024년 3분기 '+q.metric+' · 전망과 실제 차이');
+  const body=add(panel,'div','');
+  body.setAttribute('role','status');
+  let busy=false;
+  panel.ontoggle=async()=>{
+    if(!panel.open||busy)return;
+    busy=true;
+    body.textContent='전망 원문과 실적 대조 중';
+    let loaded=false;
+    try{
+      const data=await fetchData('/reports/review?day='+day);
+      loaded=true;
+      if(!panel.isConnected||day!==$('day').value)return;
+      if(!data.available||data.day!==day||data.q!=='2024Q3'||data.scope!=='연결'||data.unit!=='십억원'||
+         data.state!==(filed?'filed':'announced')||data.reviews.length!==2)throw Error();
+      const source=data.sources[key];
+      const actual=filed?Number(fact.raw.replaceAll(',','')):announcement.amount*100;
+      const million=x=>{
+        if(!/^-?\d+(?:\.\d{1,3})?$/.test(String(x)))throw Error();
+        const value=Math.round(Number(x)*1000);
+        if(!Number.isSafeInteger(value))throw Error();
+        return value;
+      };
+      if(!Number.isSafeInteger(actual)||million(data.actual[key])!==actual)throw Error();
+      if(filed){
+        if(source.receipt!==fact.receipt||source.section.sha256!==fact.sha256||source.section.url!==fact.url||
+           source.cell.raw!==fact.raw||source.cell.span!==fact.period||source.cell.label!==fact.row_name||
+           source.cell.table!==fact.tbl+1||source.cell.row!==fact.r+1||source.cell.col!==fact.c+1||
+           fact.metric!==q.metric||fact.scope!==q.scope||source.published!==fact.published)throw Error();
+      }else if(source.url!==announcement.url||source.excerpt_sha256!==announcement.excerpt_sha256||
+               source.published!==announcement.published||source.amount!==announcement.amount)throw Error();
+      const result=document.createDocumentFragment();
+      const fmt=x=>(x/100).toLocaleString('ko-KR',{minimumFractionDigits:filed?2:0,maximumFractionDigits:2});
+      const target=filed?factHref(fact):$('announcement').querySelector('a').href;
+      link(result,(filed?'분기보고서 3개월':'회사 발표 · 반올림')+' '+fmt(actual)+'억 원',target);
+      add(result,'p','차이 = 실제 − 증권사 전망 · 연결 기준','muted');
+      for(const [i,item] of data.reviews.entries()){
+        const r=item.forecast,f=r.values[q.metric],gap=item.gaps[key];
+        const [id,broker]=[['kyobo','교보증권'],['ds','DS투자증권']][i];
+        const estimate=million(gap.published),delta=actual-estimate;
+        if(item.id!==id||r.id!==id||r.broker!==broker||r.published>='2024-10-24'||
+           f.period!=='3Q24E'||f.unit!=='십억원'||!Number.isSafeInteger(estimate)||
+           million(f.raw.replaceAll(',',''))!==estimate||million(gap.actual_minus_published)!==delta||
+           !history.some(h=>h.source===broker&&h.kind==='증권사 추정'&&h.published===r.published&&
+             h.detail===q.metric+' '+f.raw+' 십억원 · 3Q24E · '+f.page+'쪽'))throw Error();
+        const line=add(result,'p','');
+        link(line,broker+' '+fmt(estimate)+'억 원',inputHref(id,q.metric));
+        add(line,'span',' · 차이 '+(delta>0?'+':'')+fmt(delta)+'억 원');
+        add(line,'small',' · '+r.published+' 작성');
+      }
+      body.replaceChildren(result);
+    }catch{
+      body.textContent=loaded?'전망과 실적 근거가 일치하지 않아 대조를 보류합니다.':
+        '대조 자료를 불러오지 못했습니다. 계산 엔진 연결 상태를 확인해 주세요.';
+      busy=false;
+    }
+  };
+}
 function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,facts,suggestion:s,announcement,history,quarter_evidence:quarter,quarter_error:error,inventory_comparison:comparison}){
   if(payment?.state==='verified'&&!paymentMatches(payment,history,$('day').value)){rejectCell();return;}
   for(const fact of facts){
@@ -433,6 +499,7 @@ function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,fact
   if(history.length){
     const timeline=$('timeline');
     add(timeline,'h3','공개 이력 · '+history.length+'개 근거');
+    if(!error&&!pre&&!payment)inlineForecast(timeline,q,facts,announcement,history);
     if(!pre&&!facts.length&&!announcement&&!quarter&&!error&&!payment)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
     if(!pre&&q.forecast_only)$('state').textContent='증권사 추정 · 실제값 제외';
     const refs=quarterRefs(quarter||comparison);

@@ -307,8 +307,10 @@ nav button.active{background:#125f5b;color:white;border-color:#125f5b}
 .quarterRef summary{cursor:pointer;font-weight:600}
 .quarterRef a,.quarterRef small{display:block;margin-top:8px}
 
-#guidedQuery{margin:12px 0;padding:10px;background:#f2f7f8;border-radius:8px}
-#guidedQuery summary{cursor:pointer;font-weight:600;color:#12655e}
+#guidedQuery,#forecastGuide{margin:12px 0;padding:10px;background:#f2f7f8;border-radius:8px}
+#guidedQuery summary,#forecastGuide summary{cursor:pointer;font-weight:600;color:#12655e}
+#forecastCutoff{font-size:13px;line-height:1.5;color:#234c59}
+#forecastGuide button{flex:1 1 auto}
 .guidedFields{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .guidedFields label{flex:1 1 112px}
 .guidedFields select{display:block;width:100%;padding:7px 4px;margin-top:3px}

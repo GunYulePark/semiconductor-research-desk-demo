@@ -32,6 +32,7 @@ function log() {
     const node = button($('log'), item.text, ()=>{
       clearGuided();cancelVoice();current=i;confirmedSpeech=item.speech;
       for(const [id,key] of [['memo','text'],['scope','scope'],['day','day']]) $(id).value=item[key];
+      updateGuided();
       note=item.note; answers={...item.answers};
       log(); refresh();
     });
@@ -68,31 +69,47 @@ function updateGuided(){
     if(!allowed&&option.selected)$('guidedMetric').value='';
     option.hidden=option.disabled=!allowed;
   }
-  $('applyGuided').disabled=!($('guidedQuarter').value&&$('guidedMetric').value&&$('day').value);
+  const day=$('day').value;
+  $('applyGuided').disabled=!($('guidedQuarter').value&&$('guidedMetric').value&&day);
+  if(!$('forecastGuide'))return;
+  $('exampleSales').disabled=$('exampleProfit').disabled=!day;
+  const status=!day?'조회 기준일을 선택하세요.':
+    day<'2024-10-24'?'실적 발표 전 · 당시 공개된 전망만 조회합니다.':
+    day<'2024-11-14'?'회사 발표 기준 · 억 원 단위로 반올림한 실적입니다.':
+    '분기보고서 기준 · 3개월 실적을 대조합니다.';
+  $('forecastCutoff').textContent=(day?day+' 기준 · ':'')+status;
 }
 for(const id of ['guidedQuarter','guidedMetric','day'])$(id).addEventListener('input',updateGuided);
 updateGuided();
-$('applyGuided').onclick=()=>{
-  const previous={...snapshot(),entry:historyItems[current]};
-  $('memo').value='SK하이닉스 '+$('guidedQuarter').value+' 연결 '+$('guidedMetric').value;
+function runGuided(text,forecast=false){
+  const previous=guidedBackup?.forecast?guidedBackup:{...snapshot(),entry:historyItems[current],forecast};
+  $('memo').value=text;
   changed();
   guidedBackup=previous;
+  $('undoGuided').textContent=previous.forecast?'원래 발언·답변·기준일 복원':'이전 발언과 답변 복원';
   $('undoGuided').hidden=false;
   $('guidedQuery').open=false;
   $('memo').focus();
-};
+}
+$('applyGuided').onclick=()=>runGuided('SK하이닉스 '+$('guidedQuarter').value+' 연결 '+$('guidedMetric').value);
+for(const [id,metric] of [['exampleSales','매출'],['exampleProfit','영업이익']]){
+  if($(id))$(id).onclick=()=>runGuided('SK하이닉스 2024년 3분기 연결 '+metric+' 전망 대비 실제 차이',true);
+}
 $('undoGuided').onclick=()=>{
   const previous=guidedBackup;
   if(!previous)return;
   clearGuided();cancelVoice();
   $('memo').value=previous.text;
+  $('day').value=previous.day;
+  $('scope').value=previous.scope;
+  updateGuided();
   current=historyItems.indexOf(previous.entry);
   confirmedSpeech=previous.speech;
   note=previous.note;answers=previous.answers;
   log();refresh();$('memo').focus();
 };
-function changed(){
-  clearGuided();
+function changed(event){
+  if(!(guidedBackup?.forecast&&event?.target===$('day')))clearGuided();
   cancelVoice();confirmedSpeech=null;current=-1; answers={}; note=''; log(); refresh();
 }
 for(const id of ['memo','day','scope']) $(id).oninput=changed;

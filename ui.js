@@ -2458,7 +2458,21 @@ function showCorrections(data,grid){
         dates.append(' · '+shift);
         link(sources,'정정 사유 · '+row.reason,dartPosition(row.url,row.reason));
         if(row.regrouped)add(entry,'aside','개별 납기 항목 구성이 달라 대응 관계는 수동 검토가 필요합니다.');
-        for(const d of row.deliveries)add(entry,'p','표 2 동일 행 · '+d.label+' '+d.old+' → '+d.new+' ('+(d.days>0?'+':'')+d.days+'일)');
+        for(const d of row.deliveries){
+          const [,before,after]=row.changes.find(([label])=>label.startsWith('9.'));
+          const line=add(entry,'div','표 2 · '+d.label,'line');
+          for(const [column,date,label] of [[before,d.old,'정정 전'],[after,d.new,'정정 후']]){
+            const start=column.indexOf(d.label+' 계약기간 : ');
+            const end=column.indexOf(' ~ '+date,start);
+            const target=column.slice(start,end+' ~ '.length+date.length);
+            if(start<0||end<0||!/^.+ 계약기간 : [0-9]{4}-[0-9]{2}-[0-9]{2} ~ [0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(target)){
+              add(line,'small',label+' 원문 위치 확인 필요');
+              continue;
+            }
+            link(line,label+' '+date,dartPosition(row.url,target));
+          }
+          add(line,'strong',deadlineShift(d.days));
+        }
         for(const [label] of row.changes){
           const change=add(entry,'div','','line');
           if(label.startsWith('9.')){

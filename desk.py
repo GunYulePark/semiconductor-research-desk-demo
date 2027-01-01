@@ -795,6 +795,16 @@ def select(q, answers, primary, items, confirmed, *, direct=()):
         first = candidate(primary['rule'], primary['hypothesis'], primary['question'], primary['reason'], [2, 2, 2] if priority else [2, 2, 1], bool(confirmed))
         first['choices'] = primary['choices']
         candidates.append(first)
+    forecasts = []
+    if confirmed and q.get('compare_forecast') and primary and (primary['rule'] in ('S1', 'C3')) and (len(direct) == 1) and (items[direct[0]]['source'] == 'SK하이닉스'):
+        estimates = [i for i, r in enumerate(items) if r['kind'] == '증권사 추정']
+        for broker in ('교보증권', 'DS투자증권'):
+            forecasts.extend((i for i in estimates if items[i]['source'] == broker and items[i]['published'] < '2024-10-24' and items[i]['detail'].startswith(topic + ' ') and (' 십억원 · 3Q24E · ' in items[i]['detail'])))
+        if len(estimates) != 2 or [items[i]['source'] for i in forecasts] != ['교보증권', 'DS투자증권']:
+            forecasts = []
+        if forecasts and (not (topic == '매출' and answers.driver in OPTIONS['driver'])):
+            sales = topic == '매출'
+            candidates.append(candidate('GAP_S' if sales else 'GAP_P', '매출 전망의 가격·물량 가정 검증' if sales else '영업이익 전망의 원가·비용 가정 검증', '3분기 연결 매출을 제품별로 보면 판매단가와 출하량, 제품 구성의 영향을 각각 어떻게 구분할 수 있나요?' if sales else '3분기 연결 영업이익에서 제조원가율 변화와 일회성 비용·환입의 영향을 나눠 설명해 주시겠어요?', '교보증권과 DS투자증권의 발표 전 추정치를 각각 비교합니다. ' + ('판매단가와 출하량이 함께 바뀌면 매출 합계만으로 각 효과를 분리하기 어렵습니다.' if sales else '원가 변화와 일회성 항목은 다음 분기 이익에 미치는 영향이 다를 수 있습니다.') + (' 회사 발표 금액은 억 원 단위로 반올림됐습니다.' if items[direct[0]]['kind'] == '회사 실적 발표' else ''), [2, 2, 2], True))
     if primary and primary['rule'] == 'Q1':
         stated = q.get('shipment_basis')
         if not stated:
@@ -831,7 +841,9 @@ def select(q, answers, primary, items, confirmed, *, direct=()):
     for c in candidates:
         rule = c['rule']
         if c['evidence'] and confirmed:
-            if rule == 'published':
+            if rule in ('GAP_S', 'GAP_P'):
+                basis = '증권사별 전망과 공개 실적 · 차이 원인 미확인'
+            elif rule == 'published':
                 basis = '공개 금액'
             elif rule in ('I4', 'I7', 'driver-2'):
                 basis = '금액 근거 있음 · 원인은 모의 답변'
@@ -854,6 +866,9 @@ def select(q, answers, primary, items, confirmed, *, direct=()):
     selected['controls'] = controls
     positions = list(direct) if confirmed else []
     selected['grounding'] = dict(category='amount' if positions else 'related' if items else 'none', direct=positions, related=[i for i in range(len(items)) if i not in positions])
+    if forecasts:
+        selected['grounding']['forecasts'] = forecasts
+        selected['grounding']['related'] = [i for i in selected['grounding']['related'] if i not in forecasts]
     selected['audit'] = [{k: c[k] for k in ('rule', 'hypothesis', 'score', 'points', 'evidence', 'basis', 'excluded')} for c in candidates]
     return selected
 

@@ -334,7 +334,8 @@ function showPreliminary(result,q,history,reason){
 function questionSources(panel,g,history,expected){
   if(!g||!history.length)return;
   const lines=[...$('timeline').querySelectorAll('.entry')];
-  const all=[...g.direct,...g.related];
+  const forecasts=g.forecasts||[];
+  const all=[...g.direct,...forecasts,...g.related];
   if(lines.length!==history.length||new Set(all).size!==history.length||all.length!==history.length||
      all.some(i=>!Number.isInteger(i)||!history[i]||history[i].published>$('day').value)||
      expected.length!==g.direct.length||g.direct.some((i,j)=>lines[i].querySelector('a')?.getAttribute('href')!==expected[j])){
@@ -356,6 +357,21 @@ function questionSources(panel,g,history,expected){
     const main=add(panel,'div','','questionAmounts');
     add(main,'strong','금액 근거');
     anchors(main,g.direct);
+  }
+  if(forecasts.length){
+    const comparison=$('timeline').querySelector('.inlineForecast');
+    const group=add(panel,'div','','questionAmounts forecastRefs');
+    group.textContent='전망 근거 대조 중';
+    if(!comparison||forecasts.length!==2){group.textContent='전망 근거 확인 필요';return;}
+    comparison.addEventListener('reviewed',({detail})=>{
+      group.replaceChildren();
+      if(!detail||forecasts.some((i,j)=>i!==detail[j])){
+        group.textContent='전망 근거 확인 필요';return;
+      }
+      for(const item of panel.querySelectorAll('[data-needs-review]'))item.hidden=false;
+      add(group,'strong','발표 전 증권사 전망 · 원인 미확인');
+      anchors(group,forecasts);
+    });
   }
   if(g.related.length){
     const extra=document.createElement('div');
@@ -419,22 +435,27 @@ function inlineForecast(timeline,q,facts,announcement,history){
       const target=filed?factHref(fact):$('announcement').querySelector('a').href;
       link(result,(filed?'분기보고서 3개월':'회사 발표 · 반올림')+' '+fmt(actual)+'억 원',target);
       add(result,'p','차이 = 실제 − 증권사 전망 · 연결 기준','muted');
+      const verified=[];
       for(const [i,item] of data.reviews.entries()){
         const r=item.forecast,f=r.values[q.metric],gap=item.gaps[key];
         const [id,broker]=[['kyobo','교보증권'],['ds','DS투자증권']][i];
         const estimate=million(gap.published),delta=actual-estimate;
         if(item.id!==id||r.id!==id||r.broker!==broker||r.published>='2024-10-24'||
            f.period!=='3Q24E'||f.unit!=='십억원'||!Number.isSafeInteger(estimate)||
-           million(f.raw.replaceAll(',',''))!==estimate||million(gap.actual_minus_published)!==delta||
-           !history.some(h=>h.source===broker&&h.kind==='증권사 추정'&&h.published===r.published&&
-             h.detail===q.metric+' '+f.raw+' 십억원 · 3Q24E · '+f.page+'쪽'))throw Error();
+           million(f.raw.replaceAll(',',''))!==estimate||million(gap.actual_minus_published)!==delta)throw Error();
+        const position=history.findIndex(h=>h.source===broker&&h.kind==='증권사 추정'&&h.published===r.published&&
+             h.detail===q.metric+' '+f.raw+' 십억원 · 3Q24E · '+f.page+'쪽');
+        if(position<0)throw Error();
+        verified.push(position);
         const line=add(result,'p','');
         link(line,broker+' '+fmt(estimate)+'억 원',inputHref(id,q.metric));
         add(line,'span',' · 차이 '+(delta>0?'+':'')+fmt(delta)+'억 원');
         add(line,'small',' · '+r.published+' 작성');
       }
       body.replaceChildren(result);
+      panel.dispatchEvent(new CustomEvent('reviewed',{detail:verified}));
     }catch{
+      panel.dispatchEvent(new CustomEvent('reviewed'));
       body.textContent=loaded?'전망과 실적 근거가 일치하지 않아 대조를 보류합니다.':
         '대조 자료를 불러오지 못했습니다. 계산 엔진 연결 상태를 확인해 주세요.';
       busy=false;
@@ -537,12 +558,17 @@ function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,fact
   add(card,'small','추천 질문　/　'+s.rule);add(card,'div',s.question);
   add(panel,'h3','추천 이유');add(panel,'div',s.reason);
   add(panel,'p',s.basis,'questionBasis');
+  const needsReview=['GAP_S','GAP_P'].includes(s.rule);
+  if(needsReview)for(const node of panel.children){
+    node.dataset.needsReview='';node.hidden=true;
+  }
   const operands=payment?.state==='verified'?payment.sources.map(r=>r.link):
     pre?.source?[pre.source.cell.link]:facts.length?[factHref(facts[0])]:
     announcement?[$('announcement').querySelector('a').href]:
     quarter?quarter.sources.map(r=>quarterCellUrl(r.q,r.section,r.cell)):[];
   questionSources(panel,s.grounding,history,operands);
   const audit=add(panel,'details','');
+  if(needsReview){audit.dataset.needsReview='';audit.hidden=true;}
   add(audit,'summary','질문 우선순위 '+s.score+'/6 · 선정 내역');
   add(audit,'p','영향도 + 가설 구분력 + 답변 가능성. 각 0~2점의 규칙 평가이며 확률이 아닙니다. 동점은 공개 근거를 우선합니다.','muted');
   for(const item of s.audit){

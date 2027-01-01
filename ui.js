@@ -2297,6 +2297,70 @@ const correctionPins={
     ]
   ]
 };
+function contractTimeline(rows,day){
+  // Whole days on the civil calendar. Do not include individual delivery changes.
+  function ordinal(value){
+    if(typeof value!=='string'||!/^\d{4}-\d\d-\d\d$/.test(value))throw Error();
+    const stamp=new Date(value+'T00:00:00Z');
+    if(stamp.toISOString().slice(0,10)!==value)throw Error();
+    return stamp.getTime()/86400000;
+  }
+  if(!Array.isArray(rows)||!rows.length)throw Error();
+  const first=rows[0],base=ordinal(first.end),cutoff=ordinal(day);
+  const receipts=new Set();
+  let total=0;
+  return rows.map((row,i)=>{
+    const end=ordinal(row.end),issued=ordinal(row.published);
+    if(issued>cutoff||!/^\d{14}$/.test(row.receipt)||row.receipt.slice(0,8)!==row.published.replaceAll('-','')||
+       receipts.has(row.receipt))throw Error();
+    receipts.add(row.receipt);
+    if(!i){
+      if('previous' in row||'days' in row||'original' in row)throw Error();
+      return {step:null,total:null};
+    }
+    const prior=rows[i-1],step=end-ordinal(prior.end);
+    if(issued<=ordinal(prior.published)||row.previous!==prior.receipt||row.original!==first.published||
+       row.buyer!==first.buyer||row.title!==first.title||row.amount!==first.amount||
+       row.terms!==first.terms||row.days!==step)throw Error();
+    total+=step;
+    if(total!==end-base)throw Error();
+    return {step,total};
+  });
+}
+
+function deadlineShift(days){
+  if(days===null)return '—';
+  return days===0?'변동 없음':Math.abs(days)+'일 '+(days>0?'연장':'단축');
+}
+
+function showContractTimeline(box,item){
+  const {rows,timeline}=item;
+  if(rows.length<2)return;
+  const last=timeline.at(-1);
+  const panel=add(box,'section','','deadlineReview');
+  add(panel,'strong','계약 종료일 변화');
+  const summary=add(panel,'div','최초 대비 '+deadlineShift(last.total));
+  if(rows.length>2)summary.append(' · 직전 대비 '+deadlineShift(last.step));
+  const table=add(panel,'table','');
+  table.setAttribute('aria-label',item.name+' 공시별 계약 종료일 변화');
+  const head=add(add(table,'thead',''),'tr','');
+  for(const label of ['공시일','종료일 원문','직전 대비','최초 대비'])add(head,'th',label).scope='col';
+  const body=add(table,'tbody','');
+  for(const [i,row] of rows.entries()){
+    const line=add(body,'tr','');
+    add(line,'th',row.published).scope='row';
+    const target=link(add(line,'td',''),row.end,dartPosition(row.url,row.end));
+    target.title=(i?'정정':'원공시')+' · 접수번호 '+row.receipt;
+    add(line,'td',deadlineShift(timeline[i].step));
+    add(line,'td',deadlineShift(timeline[i].total));
+  }
+  if(rows.length>2){
+    const terms=timeline.slice(1).map(({step},i)=>i===0?String(step):(step<0?' − ':' + ')+Math.abs(step));
+    add(panel,'p','누적 변화　'+terms.join('')+' = '+last.total+'일');
+  }
+  add(panel,'small','종료일 간 달력 일수를 비교합니다. 개별 장비 납기 변경은 합산하지 않습니다.');
+}
+
 async function reviewedCorrections(data,day){
   if(data?.review!==false||!Array.isArray(data.items))return {review:true,items:[]};
   const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?
@@ -2312,7 +2376,7 @@ async function reviewedCorrections(data,day){
       const bytes=await crypto.subtle.digest('SHA-256',raw);
       const hash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
       if(hash!==expected[1])throw Error();
-      items.push(matches[0]);
+      items.push({...matches[0],timeline:contractTimeline(matches[0].rows,day)});
     }catch{
       items.push({name,review:true,rows:[]});
     }
@@ -2377,6 +2441,7 @@ function showCorrections(data,grid){
     add(box,'summary',item.name+' · '+last.buyer+' · 보관 판본 '+item.rows.length+'건 · 계약 종료 '+last.end);
     add(box,'p',last.title+' · 원문 표의 계약금액 '+last.amount+'원 · 주요 조건 '+last.terms);
     add(box,'p','정정표의 전후 값을 직전 본문 및 해당 정정 본문과 대조합니다. 개별 납품일과 전체 계약 종료일을 구분합니다.','muted');
+    showContractTimeline(box,item);
     amendmentQuestion(box,item);
     for(const [i,row] of item.rows.entries()){
       const entry=add(box,'div','','filing');
@@ -2385,7 +2450,7 @@ function showCorrections(data,grid){
       link(sources,'계약금액 '+row.amount+'원',dartPosition(row.url,row.amount));
       if(i){
         const prev=item.rows[i-1];
-        const shift=row.days===0?'변동 없음':Math.abs(row.days)+'일 '+(row.days>0?'연장':'단축');
+        const shift=deadlineShift(row.days);
         const dates=add(entry,'p','계약 종료일 ');
         link(dates,prev.end,dartPosition(prev.url,prev.end));
         dates.append(' → ');

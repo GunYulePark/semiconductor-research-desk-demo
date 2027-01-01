@@ -393,3 +393,14 @@ header #day{color:#162941;font-size:14px;font-weight:600}
 #watchView .amendmentQuestion .line{display:flex;gap:6px 10px;align-items:baseline;margin:10px 0}
 #watchView .amendmentQuestion a{max-width:100%;margin:0}
 #watchView .amendmentQuestion small{display:block;color:#425d67}
+
+#watchView :is(.deadlineReview,.amendmentQuestion){min-height:0}
+#watchView .deadlineReview div{margin-top:5px;word-break:keep-all}
+#watchView .deadlineReview{border-top:1px solid #d4e0e6;padding:12px 8px;font-variant-numeric:tabular-nums}
+#watchView .deadlineReview table{max-width:760px;white-space:normal;word-break:keep-all;margin:8px 0}
+#watchView .deadlineReview :is(th,td){padding:7px 4px;text-align:center;border-bottom:1px solid #dae4e9}
+#watchView .deadlineReview tbody th{background:transparent;font-weight:400}
+#watchView .deadlineReview tbody tr:last-child{background:#edf5fc;font-weight:600}
+#watchView .deadlineReview a{margin:0}
+#watchView .deadlineReview small{color:#425d67}
+@media(max-width:480px){#watchView .deadlineReview :is(th,td){padding:6px 2px;font-size:11px}}

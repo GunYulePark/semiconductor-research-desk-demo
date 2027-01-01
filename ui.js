@@ -1605,6 +1605,77 @@ function changedAssumptions(parent,data){
     }
   }
 }
+function salesAudit(parent,data,req){
+  const box=add(parent,'details','','salesAudit');
+  add(box,'summary','제품별로 DS 매출 전망과 대조');
+  const check=data.sales_check;
+  const refs={'DRAM 매출':'dram-sales','NAND 매출':'nand-sales','기타 매출':'other','매출':'sales'};
+  const source=(parent,label)=>link(parent,'DS '+label,inputTarget('ds',refs[label]));
+  if(check?.state==='held'&&Array.isArray(check.held)&&check.held.length&&
+     check.held.every(k=>['DRAM 매출','NAND 매출','매출'].includes(k))){
+    add(box,'aside','발표 추정치 검토 보류 · 제품별 비교를 표시하지 않습니다.');
+    for(const label of check.held)source(add(box,'div',''),label);
+    return;
+  }
+  const fragment=document.createDocumentFragment();
+  try{
+    const ds=data.ds;
+    if(check?.state!=='verified'||check.formula!=='ds-product-gap-v1'||check.rows.length!==3||
+       ds.sha256!=='8c344978b1c6662f31120003f2e5d62b20d5c97c4a6a02afc24d8e9025004016'||
+       ds.published!=='2024-09-24'||ds.published>req.day||ds.id!=='ds'||ds.issuer!=='SK하이닉스')throw Error();
+    const equal=(v,n)=>{
+      if(!['string','number'].includes(typeof v)||!String(v).trim()||!Number.isFinite(n)||
+         !Number.isFinite(Number(v))||Math.abs(Number(v)-n)>1e-7)throw Error();
+    };
+    const original=(label,n)=>{
+      const cell=ds.values[label];
+      if(cell.period!==(label.endsWith('전기매출')?'2Q24':'3Q24E')||
+         cell.unit!==(label.includes('매출')?'십억원':'% QoQ')||cell.page!==3)throw Error();
+      equal(cell.value,n);equal(cell.raw.replaceAll(',',''),n);
+    };
+    const fmt=x=>Number(x).toLocaleString('ko-KR',{maximumFractionDigits:4});
+    const signed=x=>(Number(x)>0?'+':'')+fmt(x);
+    add(fragment,'p','2024년 3분기 · 십억원 · 최대 소수 넷째 자리 표시. 발표 추정치는 비교에만 사용하며 모형 매출에 더하지 않습니다.','muted');
+    const sums={published:0,base:0,changed:0,model_gap:0,shock:0,total_gap:0};
+    for(const [i,[name,n,prior,p,q]] of [['DRAM',12027,10839,10,2],['NAND',5220,5091,8,-4],['기타',532]].entries()){
+      const row=check.rows[i],label=name+' 매출';
+      if(row.product!==name||row.label!==label)throw Error();
+      original(label,n);
+      let base=n,changed=n;
+      if(prior){
+        original(name+' 전기매출',prior);original(name+' ASP',p);original(name+' 출하',q);
+        const key=name.toLowerCase();
+        base=prior*(100+p)*(100+q)/10000;
+        changed=prior*(100+p+Number(req[key+'_p']))*(100+q+Number(req[key+'_q']))/10000;
+      }
+      equal(data.base.values[name],base);equal(data.changed.values[name],changed);
+      const fields={published:n,base,changed,model_gap:base-n,shock:changed-base,total_gap:changed-n};
+      for(const [k,v] of Object.entries(fields)){equal(row[k],v);sums[k]+=v;}
+    }
+    original('매출',17779);
+    for(const [k,v] of Object.entries(sums))equal(check.totals[k],v);
+    equal(data.gaps['매출'],sums.model_gap);
+    equal(data.delta['매출'],sums.shock);
+    equal(data.changed.values['매출'],sums.changed);
+    const t=check.totals;
+    add(fragment,'strong','변경 후 − DS '+signed(t.total_gap)+' = 기준 차이 '+signed(t.model_gap)+' ＋ 모의 조정 ('+signed(t.shock)+')');
+    for(const row of [...check.rows,{...t,product:'전체',label:'매출'}]){
+      const item=add(fragment,'div','','salesLine');
+      add(item,'h4',row.product+' · 변경 후 − DS '+signed(row.total_gap));
+      source(item,row.label);
+      add(item,'span',' '+fmt(row.published)+' → 기준 '+fmt(row.base)+' → 변경 후 '+fmt(row.changed));
+      add(item,'div','기준 − DS '+signed(row.model_gap)+' · 모의 조정 '+signed(row.shock));
+      if(['DRAM','NAND'].includes(row.product)){
+        const line=add(item,'div','','line');
+        for(const key of ['전기매출','ASP','출하'])link(line,key,inputHref('ds',row.product+' '+key));
+      }
+    }
+    add(fragment,'p','DS 표의 증감률을 전기 매출에 적용한 결과입니다. 기준 차이를 환율·제품 구성·HBM 효과로 단정할 수 없습니다.','muted');
+    box.append(fragment);
+  }catch{
+    add(box,'aside','제품별 금액·원문 대조 실패 · 비교 표시 보류');
+  }
+}
 function setupModel(){
   simulation.replaceChildren();
   modelSelection=['ds','DRAM ASP'];
@@ -1692,6 +1763,7 @@ async function runScenario(){
     add(result,'p','영업이익 = 매출 × (1 − 원가율 '+amount(changed.rate)+'%) − 판관비 '+amount(changed.values['판관비']));
     const gap=label=>data.gaps[label]===null?'검토 보류':amount(data.gaps[label]);
     add(result,'aside','기준 모형 − DS 전망　매출 '+gap('매출')+' · 영업이익 '+gap('영업이익')+' 십억원. 전기 원가율과 판관비를 유지한 내부 계산입니다. 차이를 특정 원인에 귀속하지 않습니다.');
+    salesAudit(result,data,req);
     // Keep the selected document alive when only scenario assumptions change.
     const key=JSON.stringify([req.day,ds,previous,base.rate]);
     if(proof.sourceKey!==key){

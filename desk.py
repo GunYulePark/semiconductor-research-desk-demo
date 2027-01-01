@@ -156,7 +156,8 @@ def run_browser(path,payload):
     if path=="/scenario":
         if not visible([data["base"]["ds"]],day):
             return {"available":False}
-        return dict(available=True,**calculate(data["base"]["ds"],data["base"]["previous"],Scenario(day,**params)))
+        product=calculate(data["base"]["ds"],data["base"]["previous"],Scenario(day,**params))
+        return dict(available=True,sales_check=sales_reconciliation(product),**product)
     if path=="/prediction":
         return evaluate(visible(data["quarters"],day),params.get("start"),params.get("end"))
     if path=="/investment/preview":
@@ -1317,6 +1318,45 @@ def calculate(ds, actuals, req):
         raise ValueError('영향 분해와 총 증감의 합계가 일치하지 않습니다.')
     gaps = {label: base['values'][label] - value(label) for label in ('매출', '영업이익')}
     return dict(base=base, changed=changed, delta=delta, gaps=gaps, inputs=req, bridge=bridge, bridge_formula='single-factor-plus-cross-v1', ds=ds, previous=actuals, formula='qoq-index-v1', unit='십억원')
+
+def sales_reconciliation(result, held=()):
+    """Decompose the difference to DS without treating its estimates as added revenue."""
+    from hashlib import sha256
+    import json
+    ds = result['ds']
+    req = result['inputs']
+    pin = 'c8ed700619be15b2664fcfcbe4b47af45561139074415ef70d3b207e7bfe8db3'
+    if sha256(json.dumps(ds, sort_keys=True).encode()).hexdigest() != pin or ds['published'] > req.day.isoformat() or result['formula'] != 'qoq-index-v1' or (result['unit'] != '십억원'):
+        raise ValueError('제품 매출 대조 원문 또는 기준일 불일치')
+    labels = ('DRAM 매출', 'NAND 매출', '기타 매출', '매출')
+    blocked = [key for key in held if key != '영업이익']
+    if blocked:
+        return dict(state='held', held=blocked)
+
+    def source(key):
+        return D(ds['values'][key]['value'])
+    products = ('DRAM', 'NAND', '기타')
+    bases = result['base']['values']
+    changed = result['changed']['values']
+    expected = set(products) | {'매출', '매출원가', '판관비', '영업이익'}
+    if any((set(values) != expected for values in (bases, changed, result['delta']))):
+        raise ValueError('제품 구성 불일치')
+    rows = []
+    for name, label in zip(products, labels):
+        base = after = published = source(label)
+        if name != '기타':
+            prior = source(name + ' 전기매출')
+            p = source(name + ' ASP')
+            q = source(name + ' 출하')
+            base = prior * (100 + p) * (100 + q) / 10000
+            after = prior * (100 + p + getattr(req, name.lower() + '_p')) * (100 + q + getattr(req, name.lower() + '_q')) / 10000
+        if bases[name] != base or changed[name] != after or result['delta'][name] != after - base:
+            raise ValueError('제품 매출 재계산 불일치')
+        rows.append(dict(product=name, label=label, published=published, base=base, changed=after, model_gap=base - published, shock=after - base, total_gap=after - published))
+    totals = {key: sum((row[key] for row in rows)) for key in ('published', 'base', 'changed', 'model_gap', 'shock', 'total_gap')}
+    if totals['published'] != source('매출') or totals['base'] != bases['매출'] or totals['changed'] != changed['매출'] or (totals['shock'] != result['delta']['매출']) or (totals['model_gap'] != result['gaps']['매출']) or (totals['total_gap'] != totals['model_gap'] + totals['shock']):
+        raise ValueError('제품 합산 또는 비교 차이 불일치')
+    return dict(state='verified', rows=rows, totals=totals, formula='ds-product-gap-v1')
 
 def broker_bridge(day, ds, actuals, kyobo):
     """DS minus Kyobo on common inputs, with separate published forecast differences."""

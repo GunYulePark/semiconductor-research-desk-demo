@@ -2276,6 +2276,79 @@ const verification=$('verification');
 let evaluationTicket=0;
 $('verify').onclick=()=>navigate('verify');
 $('day').addEventListener('input',()=>{if(!verification.hidden)showVerification();});
+const verificationPins={
+  "kyobo-매출": [
+    "00ac18f2e5be215353b81ddbd0d98083f9f0fa12eb88eb2c939f690c26292aaf",
+    "03624f88a5aa65fa5df7c5dcd7ac4bcce7430234a4c8d77ee0cb080f1a5eeeda",
+    "0f476667f9955473332ccb671031cf99184cd7e6e8be6c4f0fb32fe33dc39dad"
+  ],
+  "kyobo-영업이익": [
+    "09decbe55e7c695e18724f5a8844d24a6fc8f4fd135e75e2c41053cf99515e60",
+    "7fe7fe0fea9449de4f013b1f0daa75ab46fd0a143244c21f3cc98677cc9520c1",
+    "7d56e74196d8284bc9bfeda97ee6776243b0cdb234014a05548746f60e6e75ed"
+  ],
+  "ds-매출": [
+    "81f8bc37c3806479fe5933e3dcefc0fef24587167f6f40c8774b12e5a20baf2f",
+    "7156d743a2f396d25adb9b40d932361c56b999e7435459cea1b09061e1896ca0",
+    "27aa1575fb93f3adac7c73fd3c1410a26b3c9f026d66388509ff132fb1b0c71d"
+  ],
+  "ds-영업이익": [
+    "abc09fbb59d3e5a4758890811d0f46f80adf72ce163a6bc11acf9b40b668c81b",
+    "bb695ec9c8e3ac2f01308f6ba3afd445bd31b8c67b46d04e264fbd6059c3a02a",
+    "5141d0a080beb0346eb273245b2e16331ff6c1723345359abbc1333ef53e5f6e"
+  ],
+  "kyobo-DRAM 출하": [
+    "73135344df93865ab36cf4568575d673fbc391618eb7f66c69b0dc898ff65494",
+    "11abef7002702af2a76c547d790e506e3246cda2103701029b8ecf889013464b"
+  ],
+  "kyobo-DRAM ASP": [
+    "fa5b43defb01ecfe313d6059766a8156a3284fb405ed2be29136eba24e258dce",
+    "6699133e347f937f1b5e1dcc4e97a3a4b3f4ebc24fdcfe6239410c614c190946"
+  ],
+  "kyobo-NAND 출하": [
+    "ac3eea58ae107389bef1b5c8de77a37dc3123dc15dbb970f1c604a3deda50630",
+    "9ace8e0117eda9874395c7409bdf9fc17069f8089b73f4d98c770acb1c38aace"
+  ],
+  "kyobo-NAND ASP": [
+    "d264158750b2da26f65e53e4d7b273e91b5bf9a0f2bbf477d3d432899f780bed",
+    "89723a10fa36c3e909a734af0d9f8ab3fee1003067c08b4a29d110bf565cc93c"
+  ],
+  "ds-DRAM 출하": [
+    "2616c852157656287ebdc8e51660bb2ba79e57776c250545228e2bd8e5935094",
+    "3c6fe135d4f6a03675ea58a36ddde8b07408ad7a1cf34f57ce118819f4376bf8"
+  ],
+  "ds-DRAM ASP": [
+    "978440b7d0c9d891752a3b12228a6c4ed6bf7ed22d2d474924320449c32d1b40",
+    "6126360973007e7385faf3c59f36744439685053dedc5445cd90779dca9dcf65"
+  ],
+  "ds-NAND 출하": [
+    "ebffc623891b2152ddda4a97655beac58312cf3238ea18d10d685cf41a89a91e",
+    "017d806123e2c0430f2eae30e02c79d299fde4c6ead19e81faaf8d95917eb5e6"
+  ],
+  "ds-NAND ASP": [
+    "428d79506c86e83034086cd103a47c480af49dfaae0ecd2b6b53b486150b82ff",
+    "1ba8ae655908971ff2ff21c8bcc7fda2b76d16c01d2a2f60d17425c6767fa5ba"
+  ]
+};
+async function checkedVerification(data,day){
+  // Only reviewed public inputs enter this digest. No names, notes or approval history.
+  const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?
+    Object.fromEntries(Object.keys(x).sort().map(key=>[key,canonical(x[key])])):x;
+  const fields=['group','key','metric','source','expected','actual','diff','rate','verdict'];
+  const expected=new Set(Object.keys(verificationPins).filter(k=>day>=(k.startsWith('kyobo-')?'2024-07-26':'2024-09-24')));
+  if(data.as_of!==day||!Array.isArray(data.rows)||expected.size!==data.rows.length)return false;
+  const results=await Promise.all(data.rows.map(async row=>{
+    if(!expected.delete(row.key))return false;
+    const actual=row.actual!==null;
+    if((actual&&day<'2024-10-24')||((!actual||row.source_blocked)&&(row.summary||row.approved)))return false;
+    const version=actual?(row.group==='손익'&&day>='2024-11-14'?2:1):0;
+    const content=JSON.stringify(fields.map(k=>canonical(row[k])));
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content));
+    const digest=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+    return digest===verificationPins[row.key][version];
+  }));
+  return !expected.size&&results.every(Boolean);
+}
 function verificationTime(parent,ref){
   const t=ref.timing;
   if(!t||t.basis!=='published'||t.timezone!=='Asia/Seoul'){
@@ -2342,7 +2415,7 @@ function operatingMargins(data,day){
       const row=rows.find(r=>r.key===id+'-'+metric);
       const f=row.source,a=row.actual;
       const expected=million(row.expected);
-      if(row.metric!==metric||f.broker!==name||f.published!==date||f.page!==page||f.unit!=='십억원'||
+      if(row.source_blocked||row.metric!==metric||f.broker!==name||f.published!==date||f.page!==page||f.unit!=='십억원'||
          !/^[0-9a-f]{64}$/.test(f.sha256)||million(f.raw.replaceAll(',',''))*10n!==expected||
          million(f.value)*10n!==expected||!!a!==announced)throw Error();
       if(!announced)return {row,expected};
@@ -2472,6 +2545,12 @@ async function showVerification(focus){
   try{
     const data=await fetchData('/verification?day='+day);
     if(ticket!==evaluationTicket)return;
+    const checked=await checkedVerification(data,day);
+    if(ticket!==evaluationTicket)return;
+    if(!checked){
+      add(verification,'p','검수한 전망·실적의 판본과 일치하지 않아 수치와 원문 링크를 보류합니다.');
+      return;
+    }
     const bar=add(verification,'div','','line');
     add(bar,'strong','SK하이닉스 · 2024년 3분기 전망 검증');
     const count=data.rows.filter(r=>r.approved).length;

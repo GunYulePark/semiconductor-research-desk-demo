@@ -2296,6 +2296,25 @@ function verificationLink(row){
   }
   return a.url+'#:~:text='+encodeURIComponent(text).replaceAll('-','%2D');
 }
+function splitProfit(s,p,salesFirst){
+  // Amounts are integer millions. Both exact components share one denominator.
+  if(s.expected<=0n||s.observed<=0n)throw Error();
+  const total=p.observed-p.expected;
+  const d=salesFirst?s.expected:s.observed;
+  const salesEffect=(s.observed-s.expected)*(salesFirst?p.expected:p.observed);
+  const rate=p.observed*s.expected-p.expected*s.observed;
+  if(salesEffect+rate!==total*d)throw Error();
+  // Round the first step, keeping the residual in the second step.
+  const first=salesFirst?salesEffect:rate;
+  const rounded=(first<0n?-1n:1n)*((2n*(first<0n?-first:first)+d)/(2n*d));
+  const scale=salesFirst?rounded:total-rounded;
+  const margin=total-scale;
+  const amount=n=>{
+    if(!Number.isSafeInteger(Number(n)))throw Error();
+    return Number(n);
+  };
+  return {scale:amount(scale),margin:amount(margin),total:amount(total)};
+}
 function operatingMargins(data,day){
   // Fixed-point input in millions of KRW. Round only the final ratio or spread.
   function million(text){
@@ -2352,6 +2371,8 @@ function operatingMargins(data,day){
       const refs=inputs.map(i=>verificationLink(i.row));
       if(actual&&(actual.digest!==a.sha256||refs.some((href,j)=>href!==actual.refs[j])))throw Error();
       actual={margin:pct(p.observed,s.observed),refs,digest:a.sha256,source:a.source};
+      entry.salesFirst=splitProfit(s,p,true);
+      entry.marginFirst=splitProfit(s,p,false);
       entry.gap=pct(p.observed*s.expected-p.expected*s.observed,s.observed*s.expected,true);
     }
     results.push(entry);
@@ -2379,6 +2400,34 @@ function showMargins(parent,data,day){
     }
     add(box,'small',actual?'차이는 실제 이익률에서 추정 이익률을 뺀 값입니다. 반올림 전 비율로 계산합니다.':
         '실적 발표 전입니다. 공개된 전망의 영업이익과 매출로 계산한 비율입니다.');
+    if(actual){
+      const detail=add(box,'details','','profitSplit');
+      add(detail,'summary','영업이익 차이 분해 · 매출 규모와 이익률');
+      add(detail,'p','위 매출과 영업이익 원문을 사용합니다. 두 항목의 계산 순서를 바꾸면 교차 효과는 나중 항목에 포함됩니다. 실제 변동 원인은 별도로 확인해야 합니다.','muted');
+      const label=add(detail,'label','계산 순서 ');
+      const order=add(label,'select','');
+      add(order,'option','매출 먼저').value='salesFirst';
+      add(order,'option','이익률 먼저').value='marginFirst';
+      const output=add(detail,'div','');
+      output.setAttribute('role','status');
+      const signed=x=>(x>0?'+':'')+formatValue(x/100);
+      function paint(){
+        output.replaceChildren();
+        const first=order.value==='salesFirst';
+        add(output,'p',first?'매출 차이 × 추정 이익률, 실제 매출 × 이익률 차이':
+          '추정 매출 × 이익률 차이, 매출 차이 × 실제 이익률');
+        for(const row of results){
+          const v=row[order.value];
+          const scale='매출 규모 '+signed(v.scale),margin='이익률 '+signed(v.margin);
+          const item=add(output,'p','');
+          add(item,'strong',row.name+' 대비 '+signed(v.total)+'억 원');
+          add(item,'div',(first?scale+' · '+margin:margin+' · '+scale)+' (억 원)');
+        }
+        add(output,'small','차이 = 실제 − 추정. 첫 항목을 백만원 단위로 반올림하고 나머지를 두 번째 항목에 배분합니다.');
+      }
+      order.onchange=paint;
+      paint();
+    }
   }catch{
     box.replaceChildren();
     add(box,'p','매출과 영업이익의 근거를 함께 확인할 수 없어 이익률 대조를 보류합니다.');

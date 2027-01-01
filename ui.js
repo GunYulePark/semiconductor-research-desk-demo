@@ -456,6 +456,7 @@ function inlineForecast(timeline,q,facts,announcement,history){
       for(const [i,item] of data.reviews.entries()){
         const r=item.forecast,f=r.values[q.metric],gap=item.gaps[key];
         const [id,broker]=[['kyobo','교보증권'],['ds','DS투자증권']][i];
+        if(!gap)throw Error();
         const estimate=million(gap.published),delta=actual-estimate;
         if(item.id!==id||r.id!==id||r.broker!==broker||r.published>='2024-10-24'||
            f.period!=='3Q24E'||f.unit!=='십억원'||!Number.isSafeInteger(estimate)||
@@ -537,10 +538,11 @@ function render({intent:q,preliminary_evidence:pre,payment_evidence:payment,fact
   }
   if(q.compare_forecast&&!error&&$('day').value<'2024-10-24')
     add($('facts'),'p','기준일에 실제 실적이 공개되지 않아 전망과의 차이를 계산할 수 없습니다.','muted');
+  if(q.forecast_held)add($('timeline'),'p','전망 원문 재확인 필요 · 해당 추정과 두 증권사 대조를 보류합니다.','forecastHold');
   if(history.length){
     const timeline=$('timeline');
     add(timeline,'h3','공개 이력 · '+history.length+'개 근거');
-    if(!error&&!pre&&!payment)inlineForecast(timeline,q,facts,announcement,history);
+    if(!error&&!pre&&!payment&&!q.forecast_held)inlineForecast(timeline,q,facts,announcement,history);
     if(!pre&&!facts.length&&!announcement&&!quarter&&!error&&!payment)$('state').textContent=history.every(x=>x.kind==='증권사 추정')?'실적 미확인 · 증권사 추정만 있음':q.metric==='장비'?'관련 근거 · 동일 건 미확인':'발언 인용 · 실적 미확인';
     if(!pre&&q.forecast_only)$('state').textContent='증권사 추정 · 실제값 제외';
     const refs=quarterRefs(quarter||comparison);
@@ -733,7 +735,7 @@ async function loadReports(){
         });
         b.setAttribute('aria-label',r.broker+' '+label);
       }
-      if(reports.length===2)add(tr,'td',differences[label]);
+      if(reports.length===2)add(tr,'td',differences[label]??'검토 보류').dataset.delta=label;
     }
     add(wrap,'p','출하는 비트 출하량, ASP는 평균판매가격의 전분기 대비 변화율입니다. 두 전망의 작성일이 달라 정보 차이도 포함됩니다.');
     for(const r of reports)if(r.warning)add(wrap,'aside',r.broker+' · '+r.warning);
@@ -752,12 +754,16 @@ async function showBrokerBridge(day,ticket){
   try{
     const data=await fetchData('/reports/bridge?day='+day);
     if(ticket!==generation||!panel.isConnected)return;
+    if(data.model_held&&data.day===day){
+      body.textContent='공통 모형 입력 검토 보류 · 발표 전망은 원문에서 확인하세요.';
+      return;
+    }
     if(!data.available||data.day!==day||data.mode!=='common_basis_simulation')throw Error();
     body.replaceChildren();
     add(body,'p','모의 분석 · 교보증권에서 DS투자증권으로 가격과 출하 가정만 바꿨습니다. 두 보고서의 발행일이 달라 차이의 원인을 확정할 수 없습니다.');
     const table=predTable(body,['십억원','발표 전망 차이\nDS − 교보','공통 모형 효과','미설명분']);
     for(const [name,r] of Object.entries(data.totals)){
-      predRow(table,[name,...[r.published_change,r.modeled_change,r.unexplained].map(amount)]);
+      predRow(table,[name,...[r.published_change,r.modeled_change,r.unexplained].map(x=>x===null?'검토 보류':amount(x))]);
     }
     add(body,'p','미설명분 = 발표 전망 차이 − 공통 모형 효과. 실제 실적과의 오차는 포함하지 않습니다.','muted');
     const detail=add(body,'details','');
@@ -814,13 +820,17 @@ async function showBrokerReview(day,ticket){
     if(!['announced','filed'].includes(data.state))throw Error();
     body.replaceChildren();
     const filed=data.state==='filed';
-    const fmt=x=>Number(x).toLocaleString('ko-KR',{minimumFractionDigits:3,maximumFractionDigits:3});
+    const fmt=x=>x===null?'검토 보류':Number(x).toLocaleString('ko-KR',{minimumFractionDigits:3,maximumFractionDigits:3});
     renderQ3Sources(body,data);
     add(body,'p','실제 − 전망이 양수이면 실적이 전망보다 높았습니다. 아래 금액은 십억원 단위입니다.');
     const gaps=predTable(body,['증권사 · 항목','실제','발표 전망','공통 모형','실제 − 전망','실제 − 모형','모형 − 전망']);
     for(const item of data.reviews){
       for(const [key,label] of [['sales','매출'],['profit','영업이익']]){
         const g=item.gaps[key];
+        if(g===null){
+          predRow(gaps,[item.forecast.broker+' · '+label,fmt(data.actual[key]),'검토 보류','—','—','—','—']);
+          continue;
+        }
         const row=predRow(gaps,[item.forecast.broker+' · '+label,fmt(data.actual[key]),'',fmt(g.modeled),
           fmt(g.actual_minus_published),fmt(g.actual_minus_model),fmt(g.model_minus_published)]);
         link(row.cells[2],fmt(g.published),inputHref(item.id,label));
@@ -832,6 +842,10 @@ async function showBrokerReview(day,ticket){
     add(detail,'summary','공통 모형의 영업이익 오차 분해 · 십억원');
     const effects=predTable(detail,['가격·출하 가정','매출 효과','원가율 효과','판관비 효과','실제 − 모형']);
     for(const item of data.reviews){
+      if(item.model_held){
+        predRow(effects,[item.forecast.broker,'검토 보류','—','—','—']);
+        continue;
+      }
       const b=item.model_profit_bridge,e=b.effects;
       predRow(effects,[item.forecast.broker,...[e.sales,e.cost_rate,e.sga,b.total].map(fmt)]);
     }
@@ -1611,6 +1625,15 @@ async function runScenario(){
       clearSources();
       add(result,'p',typeof data.detail==='string'?data.detail:'입력 범위와 소수 자릿수를 확인하세요.');return;
     }
+    if(data.held){
+      const notice=add(result,'p','DS 원문 검토 보류 · '+data.held.join(', ')+
+        (data.available?' · 해당 전망 차이와 저장을 보류합니다.':' · 새 계산과 저장을 보류합니다.'),'scenarioHold');
+      for(const label of data.held)link(notice,' · '+label+' 원문',inputHref('ds',label));
+      if(!data.available){
+        clearSources();
+            return;
+      }
+    }
     if(!data.available){clearSources();add(result,'p','해당 기준일에는 필요한 보고서와 공시를 모두 확인할 수 없습니다.');return;}
     const {base,changed,delta,ds,previous}=data;
     add(result,'p','단위 십억원 · 계산 후 소수 둘째 자리까지 표시','muted');
@@ -1642,7 +1665,8 @@ async function runScenario(){
     }
     add(result,'p','제품별 전기 매출에 단가와 비트 출하량 변화를 곱하고 기타 매출을 더합니다. 환율은 고정하고 제품 구성은 별도로 가산하지 않습니다.');
     add(result,'p','영업이익 = 매출 × (1 − 원가율 '+amount(changed.rate)+'%) − 판관비 '+amount(changed.values['판관비']));
-    add(result,'aside','기준 모형 − DS 전망　매출 '+amount(data.gaps['매출'])+' · 영업이익 '+amount(data.gaps['영업이익'])+' 십억원. 전기 원가율과 판관비를 유지한 내부 계산입니다. 차이를 특정 원인에 귀속하지 않습니다.');
+    const gap=label=>data.gaps[label]===null?'검토 보류':amount(data.gaps[label]);
+    add(result,'aside','기준 모형 − DS 전망　매출 '+gap('매출')+' · 영업이익 '+gap('영업이익')+' 십억원. 전기 원가율과 판관비를 유지한 내부 계산입니다. 차이를 특정 원인에 귀속하지 않습니다.');
     // Keep the selected document alive when only scenario assumptions change.
     const key=JSON.stringify([req.day,ds,previous,base.rate]);
     if(proof.sourceKey!==key){
@@ -2529,8 +2553,8 @@ function compareTable(parent,title,rows,inspect){
     add(tr,'td',amount?formatValue(r.expected):r.expected+'%');
     add(tr,'td',r.actual?(amount?formatValue(r.actual.value):r.actual.value):'—');
     if(amount){
-      add(tr,'td',r.diff===null?'—':formatValue(r.diff));
-      add(tr,'td',r.rate===null?'—':r.rate+'%');
+      add(tr,'td',r.source_blocked||r.diff===null?'—':formatValue(r.diff));
+      add(tr,'td',r.source_blocked||r.rate===null?'—':r.rate+'%');
     }else add(tr,'td',r.hypothesis?.state??r.verdict);
     add(tr,'td',verdictState(r));
   }

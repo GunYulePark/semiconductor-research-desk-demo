@@ -562,6 +562,18 @@ def forecast_comparison(s, scope):
     pair = f'(?:{estimate}(?:와|과|대비|대|vs){actual}|{actual}(?:와|과|대비|대|vs){estimate})'
     return bool(re.fullmatch(f'(?:sk하이닉스|하이닉스|skhynix|000660)?(?:2024년?3분기|24년3분기|2024q3|3q24|3q2024)(?:연결(?:기준)?)?(?:3개월|당분기)?(?:{field}(?:의|은|는)?{pair}|{estimate}대비실제{field}|실제{field}(?:와|과|대비){estimate})(?:의|을|를)?(?:차이|격차|비교|오차)(?:가|는|를|해)?(?:얼마(?:인가요|였나요|입니까|였습니까)?|알려줘요?|알려주세요|보여줘요?|보여주세요|줘요?|주세요)?[.?!？]*', s))
 
+def shipment_wording(text):
+    """Require an understood issuer and context before attaching dated shipment history."""
+    text = re.sub('(?:기저가어떻게되죠|에서비교대상은어느시점이죠|설명해주세요|어떤가요|어느정도였죠)[?？.]*$', '', text)
+    token = re.compile('sk하이닉스|하이닉스|skhynix|000660|연결|별도|전사|기준|당사|자사|(?:20)?[0-9]{2}년?|[1-4]분기|[1-4]q|q[1-4]|이번분기|직전분기|지난분기|작년|올해|지난해|dram|디램|d램|nand|낸드플래시|낸드|비트|메모리|출하|물량|수량|량|계획|가이던스|목표|실적|실제|대비|증가|감소|성장|전망|추정|예상|어느정도|얼마나|늘었|줄었|했|됐|하나요|나요|습니까|었나요|알려주세요|알려줘|확인해주세요|얼마였나요|얼마인가요|어떻게되나요|인가요|인지|입니다|요|의|은|는|이|가|을|를|에|[?？.,()]')
+    pos = 0
+    while pos < len(text):
+        match = token.match(text, pos)
+        if not match:
+            return False
+        pos = match.end()
+    return True
+
 def interpret(text, day, scope):
     text = financial_phrasing(text)
     s = re.sub('\\s+', '', text.lower())
@@ -611,12 +623,16 @@ def interpret(text, day, scope):
     unsupported = len(metrics) > 1 or bool(re.search('총이익|원가율|증가율|비율|이익률|회전율|삼성|전분기|상반기|하반기', checks)) or (not qualitative and bool(products)) or (len(products) > 1)
     conflict = ''
     clarification_reason = ''
-    other_company = re.search('(?<![a-z])(?:apple|intel|kioxia|sandisk|western\\s+digital|amd)(?![a-z])', text.lower())
-    if other_company or has('현대차|현대자동차|기아차|한미반도체|한미semi|hanmisemi|042700|samsung|sk스퀘어|sksquare|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사|다른회사|다른기업|애플|인텔(?!리전스)|키옥시아|샌디스크|웨스턴디지털|경쟁업체|경쟁기업|동종사|동종업체|타기업|타업체'):
+    issuer_conflict = False
+    other_company = re.search('(?<![a-z])(?:apple|intel|kioxia|sandisk|western\\s+digital|amd|mu|nvda|intc|aapl|tsm)(?![a-z])', text.lower())
+    if has('한화비전|한미(?:$|와|의|는|[0-9])|[가-힣]{2,}전자(?:의|는|와|[0-9]|$)|(?:하이닉스|skhynix|000660)(?:를|는|은|을)?(?:말고|제외|대신|아닌|아니라)|(?:두회사|두기업|양사|[2-9]개사)(?:의|를)?(?:비교|합산|합계)') or (has('asml') and (metric != '미등록' or not has('계약|장비|노광기|결제|지급'))) or other_company or has('현대차|현대자동차|기아차|한미반도체|한미semi|hanmisemi|042700|samsung|sk스퀘어|sksquare|마이크론|micron|삼성|엔비디아|nvidia|tsmc|005380|005930|타사|경쟁사|다른회사|다른기업|애플|인텔(?!리전스)|키옥시아|샌디스크|웨스턴디지털|경쟁업체|경쟁기업|동종사|동종업체|타기업|타업체'):
+        issuer_conflict = True
         conflict = '다른 기업의 자료를 확인하려면 어느 발행사의 어느 기간 공시를 기준으로 삼을까요?'
         clarification_reason = 'SK하이닉스 수치로 다른 기업의 실적을 대체할 수 없습니다. 비교할 기업의 공시 원문에서 연결·별도 범위를 먼저 확인해 주세요.'
     elif re.search('(?<![0-9])(?!000660)[0-9]{6}(?![0-9])', text):
+        issuer_conflict = True
         conflict = '종목코드를 확인해 주세요. SK하이닉스(000660)만 지원합니다.'
+        clarification_reason = '다른 종목의 실적에 SK하이닉스 자료를 대체해 사용할 수 없습니다.'
     elif has('재고(?:자산)?회전[율률]|인벤토리회전[율률]|inventoryturnover(?!days)') and (not has('회전일수|재고일수|매출채권회전')):
         conflict = '재고회전율을 확인할 기간과 산식은 무엇인가요?'
         clarification_reason = '기말 재고 잔액만으로는 기간 평균을 알 수 없습니다. 분자에 쓸 항목과 평균 재고 산정 시점, 연환산 여부를 원문에서 확인해 주세요.'
@@ -650,6 +666,9 @@ def interpret(text, day, scope):
         conflict = '요청한 세부 지표나 기간의 직접 근거가 없습니다. 조회 대상을 구체화해 주세요.'
     if not conflict and (not unsupported) and (not ambiguous) and (not qualitative) and (metric != '미등록') and (stock or (y == 2024 and k in (2, 3))) and (not compare) and (not financial_wording(s, stock)):
         conflict = '기업·기간·지표를 확인할 수 없습니다. SK하이닉스의 분기와 지표만 지정해 주세요.'
+    if not conflict and metric == '출하' and (y == 2024) and (k == 3) and (not stage_only) and (not detail) and (product != 'HBM') and (shipment_basis != '출하 실적') and (not shipment_wording(s)):
+        conflict = '어느 기업의 어느 분기 출하 계획 또는 실적을 확인할까요?'
+        clarification_reason = '기업과 출하 기준이 불분명해 SK하이닉스의 계획과 증권사 추정을 연결하지 않습니다.'
     unsupported = unsupported or bool(conflict)
     if has('별도|개별|연결'):
         scope = '별도' if has('별도|개별') else '연결'
@@ -675,7 +694,7 @@ def interpret(text, day, scope):
     conditional = bool(stock and direction and direction[0].startswith('재고'))
     rising = bool(stock and direction and (not conditional) and (direction[0] not in ('감소', '줄었', '줄어', '줄고', '축소', '하락')))
     trend = ('정상화' if conditional else '증가' if rising else '감소' if direction else '정상화' if '정상화' in s else '') if stock else ''
-    return dict(**{'compare_forecast': True} if compare else {}, metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, clarification_reason=clarification_reason, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
+    return dict(**{'issuer_conflict': True} if issuer_conflict else {}, **{'compare_forecast': True} if compare else {}, metric=metric, inventory_trend=trend, volume=volume, shipment_basis=shipment_basis, stage_only=stage_only, forecast_only=forecast_only, conflict=conflict, rising=rising, product=product, product_detail=detail, scope=scope, end=end, label=label, ambiguous=ambiguous, unsupported=unsupported, clarification_reason=clarification_reason, owner=owner, unit=unit, preferred='누적' if has('누적|누계') else '3개월')
 
 def recommend(q, answers, facts):
 
@@ -873,6 +892,8 @@ def select(q, answers, primary, items, confirmed, *, direct=()):
     return selected
 
 interview = NS(history=history,select=select)
+
+review = NS(held_brokers=lambda day: {})
 
 def quarter_reference(row, field):
     """One-based DART coordinates. Source period describes the original table."""
@@ -1122,6 +1143,9 @@ def preliminary_answer(req, q):
     text = re.sub('잠정\\s*(?:치|실적(?:\\s*중)?)?', ' ', amount_wording(req.text))
     text = re.sub('공정\\s*공시', '공시', text)
     text = re.sub('(?:이|가)?\\s*(?:얼마였죠|나왔나요|알려줘|알려\\s*주시겠어요)\\s*[?？.]*\\s*$', '', text)
+    if q.get('issuer_conflict'):
+        prompt = recommend(q, req.answers, False)
+        return dict(intent=q, facts=[], announcement=None, history=[], quarter_evidence=None, quarter_error=None, inventory_comparison=None, preliminary_evidence=dict(state='unreviewed', source=None), suggestion=interview.select(q, req.answers, prompt, [], False))
     args = quarter_request(q, text, req.day)
     state = 'unreviewed'
     ref = None
@@ -1218,6 +1242,13 @@ def query(req):
         suggestion['reason'] = '현재 회사 실적 발표의 억 원 단위 수치만 확인됩니다. 세부 효과는 추가 확인이 필요합니다.'
     direct = []
     items = [] if error or loss else interview.history(q, req.day, facts, announcement, direct=direct)
+    if q['metric'] in ('매출', '영업이익') and any((i['kind'] == '증권사 추정' for i in items)):
+        held = review.held_brokers(req.day).get(q['metric'], [])
+        if held:
+            q['forecast_held'] = True
+            keep = [i for i, item in enumerate(items) if item['kind'] != '증권사 추정' or item['source'] not in held]
+            direct = [keep.index(i) for i in direct if i in keep]
+            items = [items[i] for i in keep]
     if extra:
         direct.extend(range(len(items), len(items) + len(extra['sources'])))
         items.extend(quarter_history(extra))

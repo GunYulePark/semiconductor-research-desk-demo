@@ -1934,6 +1934,19 @@ function link(parent,text,url){
   const node=add(parent,'a',text+' ↗');
   node.href=url;node.target='_blank';node.rel='noreferrer';return node;
 }
+function productQuestion(box){
+  add(box,'p','보도자료 1건 · 미디어 2건. 미디어 페이지에는 별도 기사 본문이 없습니다.','newsReview');
+  add(box,'p','IR 질문 · 8단 양산과 12단 샘플 공급 이후 고객 검증, 출하, 매출 인식 일정은 각각 어떻게 다릅니까?');
+  add(box,'small','일정과 물량은 확인 필요 · 실적 가정 미반영');
+}
+function productPositions(entry,original,published){
+  const {targets,checked_at,modified}=original;
+  const names={production:'보도자료 · 8단 양산 문단',sample:'보도자료 · 12단 48GB 샘플 문단',media:'미디어 자료 제목 · 페이지 열기'};
+  for(const [k,target] of Object.entries(targets))link(add(entry,'div',''),names[k],target.href);
+  add(entry,'div','공개 '+collectionStamp(published)+' · 수정 '+collectionStamp(modified),'muted');
+  add(entry,'div','원문 대조 '+collectionStamp(checked_at),'muted');
+}
+const reviewedNewsPositions={"2027-01-01":{"169d634a49bc03e06a78dfc73c47a53d9d7f289539f3633baa15db934432a4ec":{"checked_at":"2027-01-01T20:44:40.314061+09:00","modified":"2026-12-31T12:01:41+09:00","targets":{"production":{"href":"https://news.skhynix.co.kr/mass-production-hbm4e/#:~:text=%EC%9D%B4%EB%B2%88%EC%97%90%20%EC%96%91%EC%82%B0%ED%95%98%EB%8A%94%20%EC%A0%9C%ED%92%88%EC%9D%80%20HBM4E%208%EB%8B%A8%EC%9D%B4%EB%8B%A4"},"sample":{"href":"https://news.skhynix.co.kr/mass-production-hbm4e/#:~:text=HBM4E%2012%EB%8B%A8%2048GB%20%EC%A0%9C%ED%92%88%EC%9D%98%20%EC%83%98%ED%94%8C%EC%9D%84"}}},"2bce63b447d037417abd99a0a43ca0a016cf887d33d96e3f2ff1a84dbda28bfe":{"checked_at":"2027-01-01T20:44:41.575899+09:00","modified":"2026-12-28T09:38:25+09:00","targets":{"media":{"href":"https://news.skhynix.co.kr/mass-production-hbm4e-1/#:~:text=SK%ED%95%98%EC%9D%B4%EB%8B%89%EC%8A%A4%2C%20%E2%80%98HBM4E%E2%80%99%20%EA%B0%9C%EB%B0%9C%20%EC%99%84%EB%A3%8C%ED%95%98%EA%B3%A0%20%EC%96%91%EC%82%B0%20%EA%B0%9C%EC%8B%9C"}}},"85e90bcec3f204e1db7202a5a6c826d32c493895cbc5bd2a2767b01289d59793":{"checked_at":"2027-01-01T20:44:42.815587+09:00","modified":"2026-12-28T09:40:25+09:00","targets":{"media":{"href":"https://news.skhynix.co.kr/mass-production-hbm4e-2/#:~:text=SK%ED%95%98%EC%9D%B4%EB%8B%89%EC%8A%A4%2C%20%E2%80%98HBM4E%E2%80%99%20%EA%B0%9C%EB%B0%9C%20%EC%99%84%EB%A3%8C%ED%95%98%EA%B3%A0%20%EC%96%91%EC%82%B0%20%EA%B0%9C%EC%8B%9C"}}}}};
 async function loadWatch(mode){
   const ticket=++watchTicket,day=$('day').value;
   watchView.dataset.mode=mode;
@@ -1960,7 +1973,7 @@ async function loadWatch(mode){
       const newsPanel=add(right,'div','','newsroom');
       add(newsPanel,'h3','실제 회사 뉴스룸 · 제목 기준 '+news.groups.length+'개 묶음');
       link(newsPanel,'SK하이닉스 RSS',news.source);
-      add(newsPanel,'p','같은 날짜와 제목을 묶었습니다. 전재·정정 여부와 본문 일치 여부는 미확인입니다.','muted');
+      add(newsPanel,'p','같은 날짜와 제목을 묶었습니다. 별도 표시가 없으면 본문과 정정 여부는 미확인입니다.','muted');
       if(news.status?.error)add(newsPanel,'aside',news.status.error);
       if(news.status?.success){
         const elapsed=Date.now()-Date.parse(news.status.success);
@@ -1970,6 +1983,9 @@ async function loadWatch(mode){
       for(const g of news.groups){
         const d=add(newsPanel,'details','');
         add(d,'summary',g.title+' · '+g.posts.length+'건');
+        const positions=reviewedNewsPositions[day];
+        const reviewed=positions&&g.posts.length===3&&g.posts.every(p=>Object.hasOwn(positions,p.digest));
+        if(reviewed)productQuestion(d);
         for(const post of g.posts){
           const entry=add(d,'div','','filing');
           const proof=post.paragraph;
@@ -1977,7 +1993,8 @@ async function loadWatch(mode){
             link(entry,'확인한 문단으로 이동',proof.url);
             add(entry,'div','문단 확인 '+collectionStamp(proof.checked_at)+' · 실적 가정 미반영','muted');
           }
-          link(entry,collectionStamp(post.published),post.link);
+          if(reviewed)productPositions(entry,positions[post.digest],post.published);
+          else link(entry,collectionStamp(post.published),post.link);
           add(entry,'div',post.guid+' · 수집 '+collectionStamp(post.collected),'muted');
         }
       }

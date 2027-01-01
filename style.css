@@ -404,3 +404,7 @@ header #day{color:#162941;font-size:14px;font-weight:600}
 #watchView .deadlineReview a{margin:0}
 #watchView .deadlineReview small{color:#425d67}
 @media(max-width:480px){#watchView .deadlineReview :is(th,td){padding:6px 2px;font-size:11px}}
+
+#watchView .paymentReview{border-top:1px solid #bddbd6;padding-top:12px;margin-top:12px;word-break:keep-all}
+#watchView .paymentReview .line{flex-wrap:wrap}
+#watchView .paymentReview p{margin:8px 0 12px}

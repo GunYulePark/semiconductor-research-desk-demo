@@ -2384,6 +2384,47 @@ async function reviewedCorrections(data,day){
   return {review:false,items};
 }
 
+function deliveryLinks(entry,row){
+  for(const d of row.deliveries){
+    const [,before,after]=row.changes.find(([label])=>label.startsWith('9.'));
+    const line=add(entry,'div','표 2 · '+d.label,'line');
+    for(const [column,date,label] of [[before,d.old,'정정 전'],[after,d.new,'정정 후']]){
+      const start=column.indexOf(d.label+' 계약기간 : ');
+      const end=column.indexOf(' ~ '+date,start);
+      const target=column.slice(start,end+' ~ '.length+date.length);
+      if(start<0||end<0||!/^.+ 계약기간 : [0-9]{4}-[0-9]{2}-[0-9]{2} ~ [0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(target)){
+        add(line,'small',label+' 원문 위치 확인 필요');
+        continue;
+      }
+      link(line,label+' '+date,dartPosition(row.url,target));
+    }
+    add(line,'strong',deadlineShift(d.days));
+  }
+}
+
+function paymentReview(card,prior,row){
+  const label='대금지급 조건 등';
+  const [,,field,terms]=row.terms.split(' · ');
+  const target=field===label?(terms==='-'?label:terms):'6. 주요 계약조건';
+  const evidence=add(card,'div','','paymentReview');
+  const known=field===label&&terms&&terms!=='-';
+  add(evidence,'strong',known?'지급 조건 유지 · '+terms:'대금 지급 시점 미기재');
+  const refs=add(evidence,'div','','line');
+  for(const [source,version] of [[prior,'직전'],[row,'정정본']]){
+    link(refs,version+' · '+(field===label?'대금 지급 조건':'주요 계약조건'),dartPosition(source.url,target));
+  }
+  if(known){
+    if(row.regrouped){
+      add(evidence,'p','주문별 일정이 장비별로 묶였습니다. 주문별 대금이 어느 장비에 해당하는지 먼저 확인해야 합니다.');
+    }else{
+      deliveryLinks(evidence,row);
+    }
+    add(evidence,'p','장비별 계약금액과 실제 선적·승인일은 확인되지 않았습니다. 납기 변동만으로 수금액을 배분하거나 매출 인식 분기를 바꾸지 않습니다.');
+  }else{
+    add(evidence,'p','두 판본 모두 해당 항목이 ‘-’로 표시됩니다. 지급 일정과 검수 완료일을 확인하기 전까지 수금 시점과 매출 인식 분기를 추정하지 않습니다.');
+  }
+}
+
 function amendmentQuestion(box,item){
   const row=item.rows.at(-1),prior=item.rows.at(-2);
   if(!prior||row.previous!==prior.receipt)return;
@@ -2416,10 +2457,10 @@ function amendmentQuestion(box,item){
   link(refs,'계약상대 · '+row.buyer,dartPosition(row.url,row.buyer));
   link(refs,'정정 사유 · '+row.reason,dartPosition(row.url,row.reason));
   link(refs,'장비명 · 본문 표 '+row.table+'의 2행',dartPosition(row.url,row.title));
-  if(item.name==='미래산업')link(refs,'대금 지급 조건 · 13행',dartPosition(row.url,row.terms.split(' · ').at(-1)));
   const note=row.changes.find(([label])=>label.startsWith('9.'));
   if(note)link(refs,'개별 납기 정정표',dartPosition(row.url,note[0]));
   add(card,'p',reason,'muted');
+  paymentReview(card,prior,row);
   add(card,'small','보관 공시 기반 검토용 질문 · 회사 답변 및 후속 이행 미확인 · 추정치 미반영');
 }
 
@@ -2458,21 +2499,7 @@ function showCorrections(data,grid){
         dates.append(' · '+shift);
         link(sources,'정정 사유 · '+row.reason,dartPosition(row.url,row.reason));
         if(row.regrouped)add(entry,'aside','개별 납기 항목 구성이 달라 대응 관계는 수동 검토가 필요합니다.');
-        for(const d of row.deliveries){
-          const [,before,after]=row.changes.find(([label])=>label.startsWith('9.'));
-          const line=add(entry,'div','표 2 · '+d.label,'line');
-          for(const [column,date,label] of [[before,d.old,'정정 전'],[after,d.new,'정정 후']]){
-            const start=column.indexOf(d.label+' 계약기간 : ');
-            const end=column.indexOf(' ~ '+date,start);
-            const target=column.slice(start,end+' ~ '.length+date.length);
-            if(start<0||end<0||!/^.+ 계약기간 : [0-9]{4}-[0-9]{2}-[0-9]{2} ~ [0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(target)){
-              add(line,'small',label+' 원문 위치 확인 필요');
-              continue;
-            }
-            link(line,label+' '+date,dartPosition(row.url,target));
-          }
-          add(line,'strong',deadlineShift(d.days));
-        }
+        deliveryLinks(entry,row);
         for(const [label] of row.changes){
           const change=add(entry,'div','','line');
           if(label.startsWith('9.')){

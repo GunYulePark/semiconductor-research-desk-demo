@@ -1855,11 +1855,7 @@ async function runScenario(){
 }
 function showSalesOutcome(view,review,model,saved){
   const audit=review.sales_outcome;
-  if(saved){
-    if(!review.saved||audit!==undefined)throw Error();
-    return;
-  }
-  if(review.saved!==undefined)throw Error();
+  if(saved?!review.saved:review.saved!==undefined)throw Error();
   if(audit?.state==='held'||model.gaps?.['매출']===null){
     add(view,'aside','DS 매출 검토 보류 · 발표 전망과의 비교 제외');
     return;

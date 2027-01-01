@@ -408,3 +408,8 @@ header #day{color:#162941;font-size:14px;font-weight:600}
 #watchView .paymentReview{border-top:1px solid #bddbd6;padding-top:12px;margin-top:12px;word-break:keep-all}
 #watchView .paymentReview .line{flex-wrap:wrap}
 #watchView .paymentReview p{margin:8px 0 12px}
+
+#verification .splitFormula{margin:12px 0;font-size:13px}
+#verification .profitSplit [role=status] > small{display:block;word-break:keep-all}
+#verification .profitSplit [role=status] > small{margin:6px 0}
+#verification .splitResult{padding:10px 0;border-top:1px solid #d9e4ed}

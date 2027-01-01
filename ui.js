@@ -2614,23 +2614,30 @@ function verificationLink(row){
   return a.url+'#:~:text='+encodeURIComponent(text).replaceAll('-','%2D');
 }
 function splitProfit(s,p,salesFirst){
-  // Amounts are integer millions. Both exact components share one denominator.
-  if(s.expected<=0n||s.observed<=0n)throw Error();
+  // Common denominator for changes in sales, rate and their interaction.
+  if(s.expected<=0n||s.observed<=0n||![true,false,'equal'].includes(salesFirst))throw Error();
   const total=p.observed-p.expected;
-  const d=salesFirst?s.expected:s.observed;
-  const salesEffect=(s.observed-s.expected)*(salesFirst?p.expected:p.observed);
+  const d=s.expected*s.observed;
+  const delta=s.observed-s.expected;
   const rate=p.observed*s.expected-p.expected*s.observed;
-  if(salesEffect+rate!==total*d)throw Error();
-  // Round the first step, keeping the residual in the second step.
-  const first=salesFirst?salesEffect:rate;
-  const rounded=(first<0n?-1n:1n)*((2n*(first<0n?-first:first)+d)/(2n*d));
-  const scale=salesFirst?rounded:total-rounded;
-  const margin=total-scale;
+  const salesBase=delta*p.expected*s.observed;
+  const marginBase=rate*s.expected;
+  const interaction=delta*rate;
+  if(salesBase+marginBase+interaction!==total*d)throw Error();
+  function round(n,denominator){
+    return (n<0n?-1n:1n)*((2n*(n<0n?-n:n)+denominator)/(2n*denominator));
+  }
+  // Allocate before rounding. Preserve the published profit difference.
+  const equal=salesFirst==='equal';
+  const scale=equal?round(2n*salesBase+interaction,2n*d):
+    salesFirst?round(salesBase,d):total-round(marginBase,d);
   const amount=n=>{
     if(!Number.isSafeInteger(Number(n)))throw Error();
     return Number(n);
   };
-  return {scale:amount(scale),margin:amount(margin),total:amount(total)};
+  const result={scale:amount(scale),margin:amount(total-scale),total:amount(total)};
+  if(equal)result.interaction=amount(round(interaction,d));
+  return result;
 }
 function operatingMargins(data,day){
   // Fixed-point input in millions of KRW. Round only the final ratio or spread.
@@ -2690,6 +2697,7 @@ function operatingMargins(data,day){
       actual={margin:pct(p.observed,s.observed),refs,digest:a.sha256,source:a.source};
       entry.salesFirst=splitProfit(s,p,true);
       entry.marginFirst=splitProfit(s,p,false);
+      entry.equal=splitProfit(s,p,'equal');
       entry.gap=pct(p.observed*s.expected-p.expected*s.observed,s.observed*s.expected,true);
     }
     results.push(entry);
@@ -2720,26 +2728,35 @@ function showMargins(parent,data,day){
     if(actual){
       const detail=add(box,'details','','profitSplit');
       add(detail,'summary','영업이익 차이 분해 · 매출 규모와 이익률');
-      add(detail,'p','위 매출과 영업이익 원문을 사용합니다. 두 항목의 계산 순서를 바꾸면 교차 효과는 나중 항목에 포함됩니다. 실제 변동 원인은 별도로 확인해야 합니다.','muted');
-      const label=add(detail,'label','계산 순서 ');
+      add(detail,'p','위 매출과 영업이익 원문을 사용합니다. 계산 순서를 정하면 교차 효과는 나중 항목에 포함됩니다. 균등 배분은 두 순서의 결과를 반올림 전에 평균합니다. 실제 변동 원인은 별도로 확인해야 합니다.','muted');
+      const label=add(detail,'label','배분 방식 ');
       const order=add(label,'select','');
       add(order,'option','매출 먼저').value='salesFirst';
       add(order,'option','이익률 먼저').value='marginFirst';
+      add(order,'option','교차 효과 균등 배분').value='equal';
       const output=add(detail,'div','');
       output.setAttribute('role','status');
       const signed=x=>(x>0?'+':'')+formatValue(x/100);
       function paint(){
         output.replaceChildren();
         const first=order.value==='salesFirst';
-        add(output,'p',first?'매출 차이 × 추정 이익률, 실제 매출 × 이익률 차이':
-          '추정 매출 × 이익률 차이, 매출 차이 × 실제 이익률');
+        const equal=order.value==='equal';
+        const formulas=equal?['매출 차이 × 평균 이익률','평균 매출 × 이익률 차이']:
+          first?['매출 차이 × 추정 이익률','실제 매출 × 이익률 차이']:
+            ['추정 매출 × 이익률 차이','매출 차이 × 실제 이익률'];
+        const labels=first||equal?['매출 규모','이익률']:['이익률','매출 규모'];
+        const formula=add(output,'div','','splitFormula');
+        formulas.forEach((term,i)=>add(formula,'div',labels[i]+' = '+term));
         for(const row of results){
           const v=row[order.value];
           const scale='매출 규모 '+signed(v.scale),margin='이익률 '+signed(v.margin);
-          const item=add(output,'p','');
+          const item=add(output,'div','','splitResult');
           add(item,'strong',row.name+' 대비 '+signed(v.total)+'억 원');
-          add(item,'div',(first?scale+' · '+margin:margin+' · '+scale)+' (억 원)');
+          add(item,'div',(first||equal?scale+' · '+margin:margin+' · '+scale)+' (억 원)');
+          add(item,'small','교차 효과 '+signed(row.equal.interaction)+'억 원 · '+
+            (equal?'양쪽에 절반씩 포함':first?'이익률에 포함':'매출 규모에 포함'));
         }
+        add(output,'small','교차 효과 = 매출 차이 × 이익률 차이. 이미 합계에 포함된 금액입니다.');
         add(output,'small','차이 = 실제 − 추정. 첫 항목을 백만원 단위로 반올림하고 나머지를 두 번째 항목에 배분합니다.');
       }
       order.onchange=paint;

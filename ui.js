@@ -2296,6 +2296,94 @@ function verificationLink(row){
   }
   return a.url+'#:~:text='+encodeURIComponent(text).replaceAll('-','%2D');
 }
+function operatingMargins(data,day){
+  // Fixed-point input in millions of KRW. Round only the final ratio or spread.
+  function million(text){
+    if(typeof text!=='string'||!/^-?\d{1,10}(?:\.\d{1,2})?$/.test(text))throw Error();
+    const [whole,fraction='']=text.replace('-','').split('.');
+    return (text.startsWith('-')?-1n:1n)*BigInt(whole+fraction.padEnd(2,'0'));
+  }
+  function pct(n,d,signed=false){
+    if(d<=0n)throw Error();
+    const abs=n<0n?-n:n;
+    const scale=signed?100n:10000n;
+    const rounded=(abs*200n*scale+d)/(2n*d);
+    const sign=rounded===0n?'':n<0n?'-':signed?'+':'';
+    return sign+String(rounded/scale)+'.'+String(rounded%scale).padStart(signed?2:4,'0');
+  }
+  if(data.as_of!==day||!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error();
+  const rows=data.rows.filter(r=>r.group==='손익');
+  const brokers=[['kyobo','교보증권','2024-07-26',2],['ds','DS투자증권','2024-09-24',3]].filter(b=>b[2]<=day);
+  if(!brokers.length||rows.length!==2*brokers.length)throw Error();
+  const filed=day>='2024-11-14',announced=day>='2024-10-24';
+  const results=[];
+  let actual=null;
+  for(const [id,name,date,page] of brokers){
+    const inputs=['매출','영업이익'].map(metric=>{
+      const row=rows.find(r=>r.key===id+'-'+metric);
+      const f=row.source,a=row.actual;
+      const expected=million(row.expected);
+      if(row.metric!==metric||f.broker!==name||f.published!==date||f.page!==page||f.unit!=='십억원'||
+         !/^[0-9a-f]{64}$/.test(f.sha256)||million(f.raw.replaceAll(',',''))*10n!==expected||
+         million(f.value)*10n!==expected||!!a!==announced)throw Error();
+      if(!announced)return {row,expected};
+      const observed=million(a.value);
+      if(!/^[0-9a-f]{64}$/.test(a.sha256)||observed-expected!==million(row.diff))throw Error();
+      if(filed){
+        if(a.source!=='DART 연결 분기보고서'||a.published!=='2024-11-14'||
+           !a.location.startsWith('20241114001712 · 2-2. 연결 포괄손익계산서 · '+metric)||
+           !a.location.endsWith('3분기 · 3개월')||
+           !a.url.startsWith('https://dart.fss.or.kr/report/viewer.do?rcpNo=20241114001712&dcmNo=10183643&eleId=21&')||
+           a.conversion!==observed.toLocaleString('ko-KR')+'백만원 ÷ 100')throw Error();
+      }else{
+        const token=a.conversion.match(new RegExp(metric+' ([0-9]+)조 ([0-9,]+)억 원'));
+        if(a.source!=='회사 발표 · 억 원 반올림'||a.published!=='2024-10-24'||
+           a.url!=='https://news.skhynix.co.kr/3q-2024-business-results/'||!token||
+           (BigInt(token[1])*10000n+BigInt(token[2].replaceAll(',','')))*100n!==observed)throw Error();
+      }
+      return {row,expected,observed};
+    });
+    const [s,p]=inputs;
+    if(s.row.source.sha256!==p.row.source.sha256)throw Error();
+    const entry={id,name,margin:pct(p.expected,s.expected),gap:null};
+    if(announced){
+      const a=s.row.actual,b=p.row.actual;
+      if(a.sha256!==b.sha256||a.url!==b.url||(!filed&&a.conversion!==b.conversion))throw Error();
+      const refs=inputs.map(i=>verificationLink(i.row));
+      if(actual&&(actual.digest!==a.sha256||refs.some((href,j)=>href!==actual.refs[j])))throw Error();
+      actual={margin:pct(p.observed,s.observed),refs,digest:a.sha256,source:a.source};
+      entry.gap=pct(p.observed*s.expected-p.expected*s.observed,s.observed*s.expected,true);
+    }
+    results.push(entry);
+  }
+  return {actual,results};
+}
+function showMargins(parent,data,day){
+  const box=add(parent,'div','','marginReview');
+  add(box,'h3','연결 영업이익률 · 3개월');
+  add(box,'small','영업이익 ÷ 매출 × 100 · 공개 금액에서 계산');
+  try{
+    const {actual,results}=operatingMargins(data,day);
+    function line(label,value,refs){
+      const node=add(box,'p','');
+      add(node,'strong',label+' '+value);
+      add(node,'span',' · ');
+      link(node,'영업이익',refs[1]);
+      add(node,'span',' ÷ ');
+      link(node,'매출',refs[0]);
+    }
+    if(actual)line(actual.source,actual.margin+'%',actual.refs);
+    for(const row of results){
+      line(row.name+' 추정',row.margin+'%'+(row.gap===null?'':' · 차이 '+row.gap+'%p'),
+           ['매출','영업이익'].map(metric=>inputHref(row.id,metric)));
+    }
+    add(box,'small',actual?'차이는 실제 이익률에서 추정 이익률을 뺀 값입니다. 반올림 전 비율로 계산합니다.':
+        '실적 발표 전입니다. 공개된 전망의 영업이익과 매출로 계산한 비율입니다.');
+  }catch{
+    box.replaceChildren();
+    add(box,'p','매출과 영업이익의 근거를 함께 확인할 수 없어 이익률 대조를 보류합니다.');
+  }
+}
 function verdictState(r){
   if(r.approved)return '승인';
   if(!r.summary)return r.note?'판단 보류':'미확인';
@@ -2431,6 +2519,7 @@ async function showVerification(focus){
     }
     compareTable(left,'손익 오차 · 억 원',data.rows.filter(r=>r.group==='손익'),inspect);
     add(left,'p','차이 = 실제 − 전망. 차이율은 차이를 전망의 절댓값으로 나눠 계산합니다. 연간·누적·별도 수치와 내부 시나리오는 제외합니다.','muted');
+    showMargins(left,data,day);
     compareTable(left,'가격·출하량 가정 · 전분기 대비',data.rows.filter(r=>r.group==='가정'),inspect);
     add(left,'p','지지와 상충은 실적 콜 보도에 나온 방향만 대조한 결과입니다. 변화 폭과 손익 전망의 정확성은 별도로 검토합니다.','muted');
     const index=Math.max(0,data.rows.findIndex(r=>r.key===focus));

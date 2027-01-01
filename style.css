@@ -418,3 +418,9 @@ header #day{color:#162941;font-size:14px;font-weight:600}
 .memoRatio .profitSplit{margin:12px 0}
 .memoRatio .profitSplit summary{cursor:pointer;color:#09665d;font-weight:600}
 .memoRatio .profitSplit select{max-width:100%}
+
+.marginReview .marginToggle{display:block;margin:10px 0;padding:6px 10px;font-size:13px}
+.marginReview .marginExpanded{background:#f3f7fa;padding:10px;border-radius:8px;word-break:keep-all}
+.marginReview .marginExpanded a{display:block;margin:5px 0;max-width:100%;overflow-wrap:anywhere}
+.marginReview .marginMath:not([hidden]){display:block;white-space:pre-line;line-height:1.65;font-variant-numeric:tabular-nums}
+.marginReview .marginMath[hidden]{display:none}

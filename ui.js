@@ -2683,7 +2683,9 @@ function operatingMargins(data,day){
       if(!announced)return {row,expected};
       const observed=million(a.value);
       if(!/^[0-9a-f]{64}$/.test(a.sha256)||observed-expected!==million(row.diff))throw Error();
+      let raw;
       if(filed){
+        raw=observed.toLocaleString('ko-KR')+' (백만원)';
         if(a.source!=='DART 연결 분기보고서'||a.published!=='2024-11-14'||
            !a.location.startsWith('20241114001712 · 2-2. 연결 포괄손익계산서 · '+metric)||
            !a.location.endsWith('3분기 · 3개월')||
@@ -2694,18 +2696,22 @@ function operatingMargins(data,day){
         if(a.source!=='회사 발표 · 억 원 반올림'||a.published!=='2024-10-24'||
            a.url!=='https://news.skhynix.co.kr/3q-2024-business-results/'||!token||
            (BigInt(token[1])*10000n+BigInt(token[2].replaceAll(',','')))*100n!==observed)throw Error();
+        raw=token[1]+'조 '+token[2]+'억 원';
       }
-      return {row,expected,observed};
+      const value=(filed?observed:observed/100n).toLocaleString('ko-KR');
+      return {row,expected,observed,operand:{raw,value}};
     });
     const [s,p]=inputs;
     if(s.row.source.sha256!==p.row.source.sha256)throw Error();
-    const entry={id,name,margin:pct(p.expected,s.expected),gap:null};
+    const entry={id,name,margin:pct(p.expected,s.expected),gap:null,published:date,unit:'십억원',
+      operands:inputs.map(({row})=>({raw:row.source.raw+' (십억원)',value:row.source.raw}))};
     if(announced){
       const a=s.row.actual,b=p.row.actual;
       if(a.sha256!==b.sha256||a.url!==b.url||(!filed&&a.conversion!==b.conversion))throw Error();
       const refs=inputs.map(i=>verificationLink(i.row));
       if(actual&&(actual.digest!==a.sha256||refs.some((href,j)=>href!==actual.refs[j])))throw Error();
-      actual={margin:pct(p.observed,s.observed),refs,digest:a.sha256,source:a.source};
+      actual={margin:pct(p.observed,s.observed),refs,digest:a.sha256,source:a.source,
+        published:a.published,unit:filed?'백만원':'억 원',operands:inputs.map(i=>i.operand)};
       entry.salesFirst=splitProfit(s,p,true);
       entry.marginFirst=splitProfit(s,p,false);
       entry.equal=splitProfit(s,p,'equal');
@@ -2770,20 +2776,42 @@ function showMargins(parent,data,day,verified=null){
   add(box,'small','영업이익 ÷ 매출 × 100 · 공개 금액에서 계산');
   try{
     const {actual,results}=verified||operatingMargins(data,day);
-    function line(label,value,refs){
+    const formulas=[];
+    const toggle=button(box,'원문 금액과 계산식 보기',()=>{
+      const open=toggle.getAttribute('aria-expanded')!=='true';
+      toggle.setAttribute('aria-expanded',String(open));
+      toggle.textContent=open?'원문 금액과 계산식 접기':'원문 금액과 계산식 보기';
+      toggle.setAttribute('aria-label',toggle.textContent);
+      for(const paint of formulas)paint(open);
+    });
+    toggle.className='marginToggle';
+    toggle.setAttribute('aria-expanded','false');
+    function line(label,row,refs){
       const node=add(box,'p','');
-      add(node,'strong',label+' '+value);
+      const gap=row.gap==null?'':' · 차이 '+row.gap+'%p';
+      add(node,'strong',label+' '+row.margin+'%'+gap);
       add(node,'br','');
-      link(node,'영업이익',refs[1]);
-      node.append(' ÷ ');
-      link(node,'매출',refs[0]);
+      const profit=link(node,'영업이익',refs[1]);
+      const operator=document.createTextNode(' ÷ ');
+      node.append(operator);
+      const sales=link(node,'매출',refs[0]);
+      const math=add(node,'small','','marginMath');
+      const [s,p]=row.operands;
+      math.textContent=row.published+' · 단위 '+row.unit+'\n'+p.value+' ÷ '+s.value+' × 100 ≈ '+row.margin+'%';
+      math.hidden=true;
+      formulas.push(open=>{
+        math.hidden=!open;
+        node.classList.toggle('marginExpanded',open);
+        profit.textContent='영업이익'+(open?' '+p.raw:'')+' ↗';
+        operator.textContent=open?'':' ÷ ';
+        sales.textContent='매출'+(open?' '+s.raw:'')+' ↗';
+      });
     }
-    if(actual)line(actual.source,actual.margin+'%',actual.refs);
+    if(actual)line(actual.source,actual,actual.refs);
     for(const row of results){
-      line(row.name+' 추정',row.margin+'%'+(row.gap===null?'':' · 차이 '+row.gap+'%p'),
-           ['매출','영업이익'].map(metric=>inputHref(row.id,metric)));
+      line(row.name+' 추정',row,['매출','영업이익'].map(metric=>inputHref(row.id,metric)));
     }
-    add(box,'small',actual?'차이는 실제 이익률에서 추정 이익률을 뺀 값입니다. 반올림 전 비율로 계산합니다.':
+    add(box,'small',actual?'차이는 실제 이익률에서 추정 이익률을 뺀 값입니다. 반올림 전 비율로 계산하고 이익률은 소수 넷째 자리, 차이는 둘째 자리까지 표시합니다.':
         '실적 발표 전입니다. 공개된 전망의 영업이익과 매출로 계산한 비율입니다.');
     if(actual){
       const detail=add(box,'details','','profitSplit');

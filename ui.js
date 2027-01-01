@@ -814,6 +814,78 @@ async function showBrokerBridge(day,ticket){
   }
 }
 
+async function verifyQ3Sources(data,day){
+  const state=day<'2024-10-24'?'pending':day<'2024-11-14'?'announced':'filed';
+  const pins={
+    announced:'2729ec8e35acd2ca5c944b971766ca516e25e3ac96e92fe7668be87828009d8a',
+    filed:'70d3dd57fe8f288c9af1d9d38c8ba03ad89f58ccb3fba602b99064f0f7430c9b'
+  };
+  if(state!==data.state||!Object.hasOwn(pins,state))throw Error();
+  if(await reviewFingerprint([data.actual,data.sources])!==pins[state])throw Error();
+}
+async function reviewFingerprint(values){
+  const raw=JSON.stringify(values,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+    Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw));
+  return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+}
+function checkedAmount(value,expected){
+  if(typeof value!=='string'||!/^[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/.test(value)||
+     !Number.isFinite(Number(value))||!Number.isFinite(expected)||Math.abs(Number(value)-expected)>1e-7)throw Error();
+}
+function checkProfitEffects(bridge,actual,values){
+  const sales=Number(values['매출']),cost=Number(values['매출원가']),sga=Number(values['판관비']);
+  const revenue=Number(actual.sales);
+  if(sales<=0||revenue<=0){
+    if(bridge.available!==false)throw Error();
+    return;
+  }
+  if(!bridge.available||bridge.formula!=='sales-first-v1'||bridge.price_effect!==null||bridge.volume_effect!==null)throw Error();
+  const effects=bridge.effects;
+  checkedAmount(effects.sales,(revenue-sales)*(1-cost/sales));
+  checkedAmount(effects.cost_rate,revenue*cost/sales-Number(actual.cost));
+  checkedAmount(effects.sga,sga-Number(actual.sga));
+  checkedAmount(bridge.total,Number(actual.profit)-Number(values['영업이익']));
+  checkedAmount(bridge.total,Number(effects.sales)+Number(effects.cost_rate)+Number(effects.sga));
+}
+async function checkBrokerOutcomes(data){
+  if(data.q!=='2024Q3'||data.scope!=='연결'||data.unit!=='십억원'||data.model_formula!=='kyobo-to-ds-pq-v1'||
+     data.reviews.map(r=>r.id).join()!=='kyobo,ds')throw Error();
+  const reports=data.reviews.map(r=>r.forecast);
+  if(await reviewFingerprint([data.previous,reports])!=='b90341eeb45746c4e219d25124ffc54d7a0b5ec32e90cdbc20fb936a7692623b')throw Error();
+  const prior=key=>Number(data.previous[key].raw.replaceAll(',',''))/1000;
+  const ds=key=>Number(reports[1].values[key].value);
+  for(const item of data.reviews){
+    if(item.id!==item.forecast.id||item.forecast.published>data.day)throw Error();
+    const value=key=>Number(item.forecast.values[key].value);
+    const held=item.model_held===true;
+    const model={};
+    if(!held){
+      model['매출']=ds('기타 매출');
+      for(const name of ['DRAM','NAND']){
+        model['매출']+=ds(name+' 전기매출')*(1+value(name+' ASP')/100)*(1+value(name+' 출하')/100);
+      }
+      model['매출원가']=model['매출']*prior('매출원가')/prior('매출');
+      model['판관비']=prior('판관비');
+      model['영업이익']=model['매출']-model['매출원가']-model['판관비'];
+    }
+    for(const [key,label] of [['sales','매출'],['profit','영업이익']]){
+      const g=item.gaps[key];
+      if(g===null)continue;
+      checkedAmount(g.published,value(label));
+      checkedAmount(g.actual_minus_published,Number(data.actual[key])-value(label));
+      if(held){
+        if(g.modeled!==null||g.actual_minus_model!==null||g.model_minus_published!==null)throw Error();
+      }else{
+        checkedAmount(g.modeled,model[label]);
+        checkedAmount(g.actual_minus_model,Number(data.actual[key])-model[label]);
+        checkedAmount(g.model_minus_published,model[label]-value(label));
+      }
+    }
+    if(!held&&data.state==='filed')checkProfitEffects(item.model_profit_bridge,data.actual,model);
+    else if(item.model_profit_bridge!==null)throw Error();
+  }
+}
 function renderQ3Sources(body,data){
   const filed=data.state==='filed';
   const refs=add(body,'div','','cashLine');
@@ -846,6 +918,8 @@ async function showBrokerReview(day,ticket){
     body.replaceChildren();
     const filed=data.state==='filed';
     const fmt=x=>x===null?'검토 보류':Number(x).toLocaleString('ko-KR',{minimumFractionDigits:3,maximumFractionDigits:3});
+    await Promise.all([verifyQ3Sources(data,day),checkBrokerOutcomes(data)]);
+    if(ticket!==generation||!body.isConnected)return;
     renderQ3Sources(body,data);
     add(body,'p','실제 − 전망이 양수이면 실적이 전망보다 높았습니다. 아래 금액은 십억원 단위입니다.');
     const gaps=predTable(body,['증권사 · 항목','실제','발표 전망','공통 모형','실제 − 전망','실제 − 모형','모형 − 전망']);
@@ -1779,9 +1853,13 @@ async function runScenario(){
     }
   }
 }
-function showSalesOutcome(view,review,model){
+function showSalesOutcome(view,review,model,saved){
   const audit=review.sales_outcome;
-  if(!audit&&review.saved)return;
+  if(saved){
+    if(!review.saved||audit!==undefined)throw Error();
+    return;
+  }
+  if(review.saved!==undefined)throw Error();
   if(audit?.state==='held'||model.gaps?.['매출']===null){
     add(view,'aside','DS 매출 검토 보류 · 발표 전망과의 비교 제외');
     return;
@@ -1800,7 +1878,9 @@ function showSalesOutcome(view,review,model){
   add(box,'p','기준 모형 − DS '+sign(audit.model_gap)+' · 모의 조정 '+sign(audit.shock)+' · 실제 − 변경 모형 '+sign(audit.residual));
   add(box,'small','세 차이의 합은 실제 매출과 DS 추정의 차이입니다. 제품별 실제 가격·물량은 확인되지 않았습니다. 반올림 전 금액으로 대조했습니다.');
 }
-function scenarioReview(parent,req,model,loadReview=cutoff=>fetchData('/scenario/review',{...req,review_day:cutoff})){
+function scenarioReview(parent,req,model,loadReview=null){
+  const saved=loadReview!==null;
+  if(!saved)loadReview=cutoff=>fetchData('/scenario/review',{...req,review_day:cutoff});
   const box=add(parent,'details','','scenarioReview');
   add(box,'summary','가정 변경 전후 · 실제 실적과 비교');
   add(box,'p','가정 기준일 '+req.day+' · 사후 모의 비교입니다. 당시 예측력을 평가하지 않습니다.');
@@ -1831,6 +1911,8 @@ function scenarioReview(parent,req,model,loadReview=cutoff=>fetchData('/scenario
         return;
       }
       view.replaceChildren();
+      await verifyQ3Sources(d,cutoff);
+      if(id!==ticket||!box.isConnected)return;
       renderQ3Sources(view,d);
       add(view,'p','십억원 · 오차 = 실제 − 모의. 절대오차 감소액이 양수이면 실제에 가까워졌습니다.');
       const fmt=v=>{
@@ -1842,14 +1924,19 @@ function scenarioReview(parent,req,model,loadReview=cutoff=>fetchData('/scenario
         if(state==='announced'&&['cost','sga'].includes(key))continue;
         const m=d.metrics[key];
         if(m.base!==model.base.values[title]||m.changed!==model.changed.values[title]||m.actual!==d.actual[key])throw Error();
+        const before=Number(m.actual)-Number(m.base),after=Number(m.actual)-Number(m.changed);
+        checkedAmount(m.base_gap,before);
+        checkedAmount(m.changed_gap,after);
+        checkedAmount(m.absolute_error_reduction,Math.abs(before)-Math.abs(after));
         predRow(gaps,[title,...[m.actual,m.base_gap,m.changed_gap,m.absolute_error_reduction].map(fmt)]);
       }
-      showSalesOutcome(view,d,model);
+      showSalesOutcome(view,d,model,saved);
       if(state!=='filed')return;
       add(view,'h3','영업이익 오차 분해 · 십억원');
       const table=predTable(view,['모의안','매출 효과','원가율 효과','판관비 효과','합계']);
       for(const [side,name] of [['base','기준'],['changed','변경']]){
         const b=d.bridges[side],e=b.effects;
+        checkProfitEffects(b,d.actual,model[side].values);
         if(!b.available){add(view,'p',name+' · '+b.reason);continue;}
         predRow(table,[name,...[e.sales,e.cost_rate,e.sga,b.total].map(fmt)]);
       }

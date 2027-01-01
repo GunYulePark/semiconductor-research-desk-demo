@@ -1315,6 +1315,20 @@ function rollingInvestment(parent,day,steps,first,draft){
       }
       add(area,'h3','투자 전후 연결 손익 · 모의 · 백만원');
       const table=predTable(area,['분기','기존 매출','증분 매출','합산 매출','기존 영업이익','증분 영업이익','합산 영업이익']);
+      const bridge=add(area,'details','');
+      bridge.id='projectBridge';
+      add(bridge,'summary','가격·물량부터 투자까지 · 영업이익 증감과 현금흐름');
+      const report=data.bridge;
+      add(bridge,'p',report.anchor_q+' 공시 영업이익 '+amount(report.anchor_profit)+'백만원 대비 각 모의 분기의 변화입니다. 기존 사업과 추가 투자를 분리했습니다.');
+      const totals=predTable(bridge,['분기','기존 사업 증감','투자 손익','전체 증감','합산 영업이익','투자 누적 FCFF']);
+      const drivers=predTable(bridge,['분기','가격','물량','가격 × 물량','원가율','판관비','투자 매출','현금영업비용','감가상각']);
+      for(const row of report.rows){
+        const a=row.operating,p=row.project;
+        predRow(totals,[row.q,...[row.operating_total,row.project_total,row.delta,row.combined,row.cumulative_fcff].map(amount)]);
+        predRow(drivers,[row.q,...[a.price,a.volume,a.interaction,a.cost_rate,a.sga,p.sales,p.cash_cost,p.depreciation].map(amount)]);
+      }
+      add(bridge,'p','비용 증가는 음수로 표시합니다. 투자금 집행은 현금에서 차감하고 영업이익에는 사용 가능 시점부터 감가상각만 반영합니다. 누적 FCFF는 표시 기간의 투자 현금흐름 합계이며 할인 전입니다.','muted');
+      rollingSources(bridge,data.path.anchor_sources,'기준 영업이익과 구성 항목 원문');
       add(area,'h3','투자 건의 현금흐름 · 백만원');
       const cash=predTable(area,['분기','집행','장부가','상각','현금영업비용','세금','운전자본 투입','회수','증분 FCFF']);
       for(const row of data.rows){
@@ -1326,7 +1340,7 @@ function rollingInvestment(parent,day,steps,first,draft){
       add(area,'p','증분 영업이익 = 증분 매출 − 현금영업비용 − 상각. 증분 FCFF = 증분 영업이익 − 세금 + 상각 − 집행 − 운전자본 투입 + 회수. 할인율은 현재가치에만 적용합니다.','muted');
       const raw=add(area,'details','');
       add(raw,'summary','모의 입력·산식 버전·반올림 전 내역');
-      add(raw,'pre',JSON.stringify({case:data.case,start:first,formula:data.investment_formula,rows:data.rows},null,2));
+      add(raw,'pre',JSON.stringify({case:data.case,start:first,formula:data.investment_formula,rows:data.rows,bridge:data.bridge},null,2));
       investmentReview(area,body,data);
     }catch{if(id===ticket)add(area,'aside','증분 투자 계산 실패 · 입력과 계산 엔진을 확인하세요.');}
     finally{if(id===ticket)execute.disabled=!confirm.checked;}

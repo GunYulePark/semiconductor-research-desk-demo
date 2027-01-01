@@ -136,6 +136,7 @@ def run_browser(path,payload):
         result=project(data["quarters"],day,values)
         if path=="/quarters/investment" and result["available"]:
             result=combine_investment(result,case,first,confirmed,simulate(case))
+            result["bridge"]=investment_bridge(result)
             if review_day:
                 comparison=compare_path(data["quarters"],day,values,review_day,review_statements(review_day,include),known_preliminary(day,include))
                 result["review"]=review_investment(result,comparison)
@@ -1876,6 +1877,30 @@ def combine_investment(path, case, first_quarter, incremental_only, schedule):
         before = step['values']
         rows.append(dict(q=step['q'], before=before, increment=flow, cash_cost=cash_cost, combined_sales=before['sales'] + flow['sales'], combined_profit=before['profit'] + flow['ebit']))
     return dict(available=True, mode='simulation', unit=path['unit'], first_quarter=first_quarter, incremental_only=True, case=case, investment_formula=schedule['formula'], path=path, rows=rows, remaining_quarters=max(0, len(flows) - len(rows)))
+
+def investment_bridge(result):
+    """Reconcile the anchor-to-simulation profit delta and project-only cash separately."""
+    path = result['path']
+    anchor = path['base']['profit']
+    rows = []
+    cumulative = D(0)
+    for step, row in zip(path['projection'], result['rows'], strict=True):
+        if row['q'] != step['q'] or row['before'] != step['values']:
+            raise ValueError('투자 분기 또는 기존 손익 불일치')
+        flow = row['increment']
+        operating = step['profit_bridge']
+        project_effects = dict(sales=flow['sales'], cash_cost=-row['cash_cost'], depreciation=-flow['dep'])
+        operating_total = sum(operating.values())
+        project_total = sum(project_effects.values())
+        delta = row['combined_profit'] - anchor
+        if abs(operating_total - (row['before']['profit'] - anchor)) > D('0.000001') or project_total != flow['ebit'] or abs(operating_total + project_total - delta) > D('0.000001'):
+            raise ValueError('통합 영업이익 증감 불일치')
+        cash = dict(ebit=project_total, tax=-flow['tax'], depreciation=flow['dep'], capex=-flow['spend'], working=-flow['invested'], recovery=flow['recovery'])
+        if sum(cash.values()) != flow['flow']:
+            raise ValueError('증분 투자 현금흐름 불일치')
+        cumulative += flow['flow']
+        rows.append(dict(q=row['q'], operating=operating, project=project_effects, operating_total=operating_total, project_total=project_total, delta=delta, combined=row['combined_profit'], cash=cash, fcff=flow['flow'], cumulative_fcff=cumulative))
+    return dict(formula='anchor-project-bridge-v1', anchor_q=path['anchor_q'], anchor_profit=anchor, unit=path['unit'], rows=rows)
 
 def review_investment(result, comparison):
     if not comparison['available'] or result['path']['day'] != comparison['day'] or result['path']['anchor_q'] != comparison['anchor_q']:

@@ -650,6 +650,11 @@ function refresh(){
   for(const key of ['facts','viewer','panel','answers','intent','state','announcement','timeline'])$(key).replaceChildren();
   if(!$('memo').value.trim()||!$('day').value)return;
   timer=setTimeout(async()=>{
+    const topic=productMemoTopic($('memo').value,$('scope').value);
+    if(topic){
+      await showProductMemo($('day').value,id,topic);
+      return;
+    }
     if(marginComparison($('memo').value,$('scope').value)){
       await showMarginMemo($('day').value,id);
       return;
@@ -1938,6 +1943,7 @@ function productQuestion(box){
   add(box,'p','보도자료 1건 · 미디어 2건. 미디어 페이지에는 별도 기사 본문이 없습니다.','newsReview');
   add(box,'p','IR 질문 · 8단 양산과 12단 샘플 공급 이후 고객 검증, 출하, 매출 인식 일정은 각각 어떻게 다릅니까?');
   add(box,'small','일정과 물량은 확인 필요 · 실적 가정 미반영');
+  add(box,'p','같은 조회일에 발언란에 “HBM4E 12단 양산”, “HBM4E 출하량” 또는 “HBM4E 판매단가”를 입력하면 주제별 질문을 볼 수 있습니다.','muted');
 }
 function productPositions(entry,original,published){
   const {targets,checked_at,modified}=original;
@@ -1947,6 +1953,64 @@ function productPositions(entry,original,published){
   add(entry,'div','원문 대조 '+collectionStamp(checked_at),'muted');
 }
 const reviewedNewsPositions={"2027-01-01":{"169d634a49bc03e06a78dfc73c47a53d9d7f289539f3633baa15db934432a4ec":{"checked_at":"2027-01-01T20:44:40.314061+09:00","modified":"2026-12-31T12:01:41+09:00","targets":{"production":{"href":"https://news.skhynix.co.kr/mass-production-hbm4e/#:~:text=%EC%9D%B4%EB%B2%88%EC%97%90%20%EC%96%91%EC%82%B0%ED%95%98%EB%8A%94%20%EC%A0%9C%ED%92%88%EC%9D%80%20HBM4E%208%EB%8B%A8%EC%9D%B4%EB%8B%A4"},"sample":{"href":"https://news.skhynix.co.kr/mass-production-hbm4e/#:~:text=HBM4E%2012%EB%8B%A8%2048GB%20%EC%A0%9C%ED%92%88%EC%9D%98%20%EC%83%98%ED%94%8C%EC%9D%84"}}},"2bce63b447d037417abd99a0a43ca0a016cf887d33d96e3f2ff1a84dbda28bfe":{"checked_at":"2027-01-01T20:44:41.575899+09:00","modified":"2026-12-28T09:38:25+09:00","targets":{"media":{"href":"https://news.skhynix.co.kr/mass-production-hbm4e-1/#:~:text=SK%ED%95%98%EC%9D%B4%EB%8B%89%EC%8A%A4%2C%20%E2%80%98HBM4E%E2%80%99%20%EA%B0%9C%EB%B0%9C%20%EC%99%84%EB%A3%8C%ED%95%98%EA%B3%A0%20%EC%96%91%EC%82%B0%20%EA%B0%9C%EC%8B%9C"}}},"85e90bcec3f204e1db7202a5a6c826d32c493895cbc5bd2a2767b01289d59793":{"checked_at":"2027-01-01T20:44:42.815587+09:00","modified":"2026-12-28T09:40:25+09:00","targets":{"media":{"href":"https://news.skhynix.co.kr/mass-production-hbm4e-2/#:~:text=SK%ED%95%98%EC%9D%B4%EB%8B%89%EC%8A%A4%2C%20%E2%80%98HBM4E%E2%80%99%20%EA%B0%9C%EB%B0%9C%20%EC%99%84%EB%A3%8C%ED%95%98%EA%B3%A0%20%EC%96%91%EC%82%B0%20%EA%B0%9C%EC%8B%9C"}}}}};
+function productMemoTopic(text,scope){
+  if(scope!=='연결'||text.length>100)return null;
+  const compact=text.normalize('NFKC').toUpperCase().replace(/\s+/g,'').replace(/[?.？]$/,'');
+  const match=compact.match(/^(?:SK하이닉스(?:의|가|는)?)?HBM4E(?:의|는)?(8단|12단(?:48GB)?)?(양산(?:개시|일정|시점)?|샘플(?:공급|제공|일정)?|고객(?:검증|인증)|매출(?:인식|반영)?(?:일정|시점)?|출하(?:량|일정|시점)?|판매단가|가격|ASP)?(?:은|는|했나요|인가요|[은는]언제인가요)?$/);
+  if(!match)return null;
+  const tier=match[1]||'',topic=match[2]||'';
+  if(!tier&&!topic)return null;
+  const kind=tier==='8단'?'production':tier?'sample':'both';
+  if(topic.startsWith('양산')&&kind==='sample')return 'qualification';
+  if(topic.startsWith('샘플')&&kind==='production')return 'sampleCheck';
+  if(['판매단가','가격','ASP'].includes(topic))return 'price';
+  if(topic.startsWith('출하'))return 'volume';
+  if(topic.startsWith('매출'))return 'recognition';
+  return kind;
+}
+async function showProductMemo(day,id,topic){
+  const panel=$('panel');
+  const hold=()=>{
+    $('state').textContent='원문 확인 필요';
+    add(panel,'p','이 조회일에 대조된 HBM4E 문단을 확인할 수 없어 질문 추천을 보류했습니다.');
+    button(panel,'근거 다시 확인',refresh);
+  };
+  try{
+    const news=await fetchData('/newsroom?day='+day);
+    if(id!==revision)return;
+    let positions=reviewedNewsPositions[day];
+    let source='공개 보관본 · 검수 시점 기준';
+    const check=document.createDocumentFragment();
+    const groups=news.groups?.filter(g=>positions&&g.posts.length===3&&g.posts.every(p=>Object.hasOwn(positions,p.digest)));
+    if(groups?.length!==1){hold();return;}
+    const press=groups[0].posts.find(p=>positions[p.digest].targets.production);
+    const proof=positions[press.digest];
+    const questions={
+      production:['8단 양산','8단 양산 개시 후 고객 검증과 첫 상업 출하가 각각 어느 단계에 있습니까?'],
+      sample:['12단 샘플','12단 48GB 샘플 공급 후 양산 전환을 판단할 고객 검증 기준은 무엇입니까?'],
+      qualification:['12단 양산 여부 확인','12단 48GB는 샘플 공급 이후 양산 승인을 받았습니까? 확인 가능한 공개 일정이 있습니까?'],
+      sampleCheck:['8단 샘플 여부 확인','8단 고객 평가 일정은 양산 개시 시점과 어떻게 구분됩니까?'],
+      volume:['출하량 Q','8단과 12단 각각 평가용 물량을 제외한 유상 출하량을 언제부터 확인할 수 있습니까?'],
+      price:['판매단가 P','동일 용량 기준 계약 단가 변동과 8단·12단 제품 구성 변화의 영향을 어떻게 구분할 수 있습니까?'],
+      recognition:['매출 인식','8단 양산과 12단 샘플 공급 이후 각각 어떤 인도·검수 조건을 충족해야 매출로 인식합니까?'],
+      both:['고객 검증','8단 양산품과 12단 샘플의 고객 검증 단계와 상업 출하 조건은 어떻게 다릅니까?'],
+    };
+    const [label,question]=questions[topic];
+    $('state').textContent='실제 보도자료 · '+source;
+    $('intent').textContent='SK하이닉스 HBM4E · '+label;
+    add($('facts'),'p','SK하이닉스 뉴스룸 · 보도자료 1건 · 연결 실적 미반영');
+    productPositions($('viewer'),proof,press.published);
+    $('viewer').append(check);
+    const card=add(panel,'section','','productMemo');
+    add(card,'h3',label+' 확인 질문');
+    add(card,'p',question);
+    add(card,'small','8단 양산과 12단 샘플 공급을 구분했습니다. 출하량·단가·매출 인식은 이 두 문단으로 확정할 수 없습니다.');
+    button(card,'근거 다시 확인',refresh);
+    answerNote();
+  }catch{
+    if(id===revision)hold();
+  }
+}
 async function loadWatch(mode){
   const ticket=++watchTicket,day=$('day').value;
   watchView.dataset.mode=mode;

@@ -67,7 +67,8 @@ def run_browser(path,payload):
             raise ValueError("모형 기준 보고서 불일치")
         model=calculate(ds,data["base"]["previous"],req)
         rows=quarter_costs.history(cutoff) if cutoff>=date(2024,11,14) else []
-        return dict(available=True,**scenario_review(model,cutoff,rows))
+        outcome=scenario_review(model,cutoff,rows)
+        return dict(available=True,sales_outcome=sales_outcome(model,outcome),**outcome)
     day=date.fromisoformat(params.pop("day"))
     if path=="/preliminary":
         basis=params.get("basis","collected")
@@ -1357,6 +1358,31 @@ def sales_reconciliation(result, held=()):
     if totals['published'] != source('매출') or totals['base'] != bases['매출'] or totals['changed'] != changed['매출'] or (totals['shock'] != result['delta']['매출']) or (totals['model_gap'] != result['gaps']['매출']) or (totals['total_gap'] != totals['model_gap'] + totals['shock']):
         raise ValueError('제품 합산 또는 비교 차이 불일치')
     return dict(state='verified', rows=rows, totals=totals, formula='ds-product-gap-v1')
+
+def sales_outcome(model, review, held=()):
+    """Identity only: actual minus published = baseline spread + adjustment + remaining gap."""
+    day = model['inputs'].day
+    cutoff = review['review_day']
+    state = 'pending' if cutoff < date(2024, 10, 24) else 'announced' if cutoff < date(2024, 11, 14) else 'filed'
+    if review['day'] != day or cutoff < day or review['state'] != state or (review['scope'] != '연결') or (review['q'] != '2024Q3') or (review['unit'] != '십억원') or (review['forecast_skill'] is not False):
+        raise ValueError('실적 확인 시점 또는 범위 불일치')
+    if state == 'pending':
+        return {'state': 'pending'}
+    if '매출' in held:
+        return {'state': 'held'}
+    totals = sales_reconciliation(model)['totals']
+    m = review['metrics']['sales']
+    source = review['sources']['sales']
+    if state == 'filed':
+        if source['receipt'] != '20241114001712' or source['published'] != '2024-11-14' or source['cell']['span'] != '3개월' or (source['q'] != '2024Q3') or (source['cell']['raw'] != '17,573,069') or (source['cell']['value'] != 17573069) or (m['actual'] != D(source['cell']['value']) / 1000):
+            raise ValueError('분기보고서 매출 확인 필요')
+    elif source['url'] != 'https://news.skhynix.co.kr/3q-2024-business-results/' or source['published'] != '2024-10-24' or source['issuer'] != 'SK하이닉스' or (source['unit'] != '억 원') or (source['period'] != '2024년 3분기') or (source['amount'] != 175731) or (m['actual'] != D(source['amount']) / 10):
+        raise ValueError('회사 발표 매출 확인 필요')
+    gap = m['actual'] - totals['published']
+    residual = m['changed_gap']
+    if m['actual'] != review['actual']['sales'] or m['base'] != totals['base'] or m['changed'] != totals['changed'] or (m['base_gap'] != m['actual'] - m['base']) or (gap != totals['model_gap'] + totals['shock'] + residual):
+        raise ValueError('실제 매출과 전망 차이 대조 실패')
+    return dict(state=state, published=totals['published'], model_gap=totals['model_gap'], shock=totals['shock'], residual=residual, actual_minus_published=gap, product_actuals=False, formula='sales-outcome-v1')
 
 def broker_bridge(day, ds, actuals, kyobo):
     """DS minus Kyobo on common inputs, with separate published forecast differences."""

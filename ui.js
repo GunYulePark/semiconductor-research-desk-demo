@@ -1779,6 +1779,27 @@ async function runScenario(){
     }
   }
 }
+function showSalesOutcome(view,review,model){
+  const audit=review.sales_outcome;
+  if(!audit&&review.saved)return;
+  if(audit?.state==='held'||model.gaps?.['매출']===null){
+    add(view,'aside','DS 매출 검토 보류 · 발표 전망과의 비교 제외');
+    return;
+  }
+  const m=review.metrics.sales;
+  const same=(x,y)=>typeof x==='string'&&x.trim()!==''&&Number.isFinite(Number(x))&&Math.abs(Number(x)-y)<1e-7;
+  if(audit?.formula!=='sales-outcome-v1'||audit.state!==review.state||audit.product_actuals!==false||
+     !same(audit.published,17779)||!same(audit.model_gap,Number(m.base)-17779)||
+     !same(audit.shock,Number(m.changed)-Number(m.base))||!same(audit.residual,Number(m.actual)-Number(m.changed))||
+     !same(audit.actual_minus_published,Number(m.actual)-17779))throw Error();
+  const box=add(view,'section','','salesOutcome');
+  const fmt=x=>Number(x).toLocaleString('ko-KR',{maximumFractionDigits:4});
+  const sign=x=>(Number(x)>0?'+':'')+fmt(x);
+  add(box,'h3','실제 매출 − DS 전망 '+sign(audit.actual_minus_published)+' 십억원');
+  link(box,'DS 매출 추정 '+fmt(audit.published)+' 십억원',inputHref('ds','매출'));
+  add(box,'p','기준 모형 − DS '+sign(audit.model_gap)+' · 모의 조정 '+sign(audit.shock)+' · 실제 − 변경 모형 '+sign(audit.residual));
+  add(box,'small','세 차이의 합은 실제 매출과 DS 추정의 차이입니다. 제품별 실제 가격·물량은 확인되지 않았습니다. 반올림 전 금액으로 대조했습니다.');
+}
 function scenarioReview(parent,req,model,loadReview=cutoff=>fetchData('/scenario/review',{...req,review_day:cutoff})){
   const box=add(parent,'details','','scenarioReview');
   add(box,'summary','가정 변경 전후 · 실제 실적과 비교');
@@ -1823,6 +1844,7 @@ function scenarioReview(parent,req,model,loadReview=cutoff=>fetchData('/scenario
         if(m.base!==model.base.values[title]||m.changed!==model.changed.values[title]||m.actual!==d.actual[key])throw Error();
         predRow(gaps,[title,...[m.actual,m.base_gap,m.changed_gap,m.absolute_error_reduction].map(fmt)]);
       }
+      showSalesOutcome(view,d,model);
       if(state!=='filed')return;
       add(view,'h3','영업이익 오차 분해 · 십억원');
       const table=predTable(view,['모의안','매출 효과','원가율 효과','판관비 효과','합계']);

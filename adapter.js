@@ -60,7 +60,7 @@ async function boot(retry=false){
   notice.textContent=readyText+' · 계산 엔진 준비 중…';
   if(!runtime)runtime=loadRuntime().catch(error=>{runtime=null;throw error;});
   const [py,code,raw]=await Promise.all([
-    runtime,verifiedText('desk.py','4c51772a3cadcf29d3c78ca05eb2da9fd9d27cc30e2e09363de63601764ef37b',retry),
+    runtime,verifiedText('desk.py','9fadfc189181f2ff39a8ce2b26f607c5a27d753ba0f4d9d7711d0f25f4d8517c',retry),
     verifiedEvidence(retry)
   ]);
   py.globals.set('raw',raw);
